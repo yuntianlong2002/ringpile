@@ -60,7 +60,12 @@ time.sleep(4)
 shot("turned-on")
 said = [t for t, _ in nodes() if t]
 print("\n".join(said))
+# The tests left two years of nights there, under this same app's name.
+tap("Remove what this app wrote")
+tap("Yes, remove it")
+removed = find("Removed.")[1]
+shot("removed")
 log = adb("logcat", "-d")
 open(f"{out}/logcat.txt", "w").write("\n".join(l for l in log.splitlines() if re.search(r"openoura|ringpile|AndroidRuntime|HealthConnect", l, re.I)))
-ok = any(t.startswith("Allowed: sleep") for t in said) and "Written." in said and f"Process: {APP}" not in log
+ok = removed and any(t.startswith("Allowed: sleep") for t in said) and "Written." in said and f"Process: {APP}" not in log
 sys.exit(0 if ok else "the page does not say it worked")

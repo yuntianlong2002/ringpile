@@ -12,7 +12,6 @@ import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -55,10 +54,7 @@ class HealthExportTest {
     )
 
     private fun <T : Record> read(type: KClass<T>): List<T> = runBlocking {
-        // Only what is asked for as this app's own is not cut off at 30 days.
-        client.readRecords(
-            ReadRecordsRequest(type, TimeRangeFilter.before(Instant.now().plusSeconds(60)), dataOriginFilter = setOf(DataOrigin(context.packageName)))
-        ).records
+        client.readRecords(ReadRecordsRequest(type, TimeRangeFilter.before(Instant.now().plusSeconds(60)))).records
     }
 
     @Before
@@ -118,13 +114,13 @@ class HealthExportTest {
         assertTrue(!HealthExport.isEnabled(context))
     }
 
-    /** Two hundred records go at once; two years of nights are many times that. Runs last: see check-emulator.sh. */
+    /**
+     * Two hundred records go at once; two years of nights are many times that. An app reads back no more than
+     * 30 days, so this runs last and leaves them there for check-emulator.sh to count in Android's own database.
+     */
     @Test
-    fun yearsOfNightsGoAndComeBackOut() = runBlocking {
+    fun yearsOfNightsGoAtOnce() = runBlocking {
         val nights = (1..730).map { night(now - it * 86_400L) }
         assertNull(HealthExport.export(context, Summary(nights = nights)))
-        assertEquals(730, read(SleepSessionRecord::class).size)
-        assertNull(HealthExport.removeAll(context))
-        assertEquals(0, read(SleepSessionRecord::class).size)
     }
 }
