@@ -1,0 +1,75 @@
+name: Android APK
+
+# Builds the app (the `lite` flavor, no models) and runs its unit tests. The APK is NOT signed here:
+# the signing key stays out of GitHub. apksigner.jar comes along so it can be signed anywhere with Java.
+on:
+  push:
+    branches: [health-connect]
+  workflow_dispatch:
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version code is the number of commits
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            target
+          key: android-${{ hashFiles('Cargo.lock', 'apps/android/gradle/libs.versions.toml') }}-${{ github.sha }}
+          restore-keys: android-${{ hashFiles('Cargo.lock', 'apps/android/gradle/libs.versions.toml') }}-
+      - name: Rust core for arm64
+        run: |
+          rustup target add aarch64-linux-android
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$BIN/aarch64-linux-android28-clang"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android28-clang"
+          # 16 KB pages: what Android 15 and later may run with.
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --locked -p oura-core --lib --release --target aarch64-linux-android
+          mkdir -p apps/android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/liboura_core.so apps/android/app/src/main/jniLibs/arm64-v8a/
+      - name: The Kotlin bindings fit the core
+        run: |
+          CARGO_PROFILE_RELEASE_STRIP=none cargo build --locked -p oura-core --release
+          ./target/release/uniffi-bindgen generate --library --language kotlin --no-format \
+            --out-dir apps/android/generated target/release/liboura_core.so
+          git diff --stat -- apps/android/generated
+      - name: Unit tests
+        working-directory: apps/android
+        run: ./gradlew --no-daemon :app:testLiteDebugUnitTest
+      - name: APK
+        working-directory: apps/android
+        run: ./gradlew --no-daemon :app:assembleLiteRelease
+      - name: Permissions in the APK
+        run: |
+          TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          APK="$(ls apps/android/app/build/outputs/apk/lite/release/*.apk)"
+          "$TOOLS/aapt2" dump permissions "$APK" | tee permissions.txt
+          ! grep -q 'android.permission.INTERNET' permissions.txt
+          test "$(grep -c 'android.permission.health.WRITE_' permissions.txt)" = 9
+          mkdir -p out && cp "$APK" out/ && cp "$TOOLS/lib/apksigner.jar" out/ && cp permissions.txt out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ringpile-hc-unsigned
+          path: out/

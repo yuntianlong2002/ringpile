@@ -142,7 +142,9 @@ A build of the `lite` flavor for daily use, without the torch models: `dk.rph.op
 - **Trends** (`data/Trends.kt`, `ui/TrendScreen.kt`): a nightly number week against week, month against month,
   a year ago, by month and by weekday, on a real calendar where a missing night is a gap.
 - **Backup** to one file, sealed with a password if wanted, anywhere Android's file picker reaches (`backup/`).
-- **Health Connect** is hidden: the permissions it needs were never asked for.
+- **Health Connect** (`data/HealthPlan.kt`, `health/HealthExport.kt`, `ui/HealthScreen.kt`): off until turned on, and only
+  written to. Every export sends what is new or changed since the last (`health_sent.txt`), after a load and after a
+  background sync. A permission has to be in the manifest as well as in `HealthKind`.
 
 ```bash
 ./build-mac.sh                                   # the Rust core, on a Mac

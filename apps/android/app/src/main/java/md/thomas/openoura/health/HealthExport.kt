@@ -1,345 +1,273 @@
 package md.thomas.openoura.health
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
-import androidx.health.connect.client.records.HeightRecord
+import androidx.health.connect.client.records.OxygenSaturationRecord
+import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.WeightRecord
-import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
-import androidx.health.connect.client.records.DistanceRecord
-import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
-import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Length
-import androidx.health.connect.client.units.Mass
+import androidx.health.connect.client.units.Percentage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import md.thomas.openoura.data.Profile
+import md.thomas.openoura.core.Core
+import md.thomas.openoura.data.HealthEntry
+import md.thomas.openoura.data.HealthKind
+import md.thomas.openoura.data.HealthPlan
+import md.thomas.openoura.data.HealthSent
 import md.thomas.openoura.data.Summary
+import md.thomas.openoura.data.VitalKind
 import md.thomas.openoura.diag.Diagnostics.log
 import md.thomas.openoura.store.Prefs
+import md.thomas.openoura.store.ProfileStore
+import md.thomas.openoura.store.ZoneLog
+import java.io.File
+import java.io.IOException
 import java.time.Instant
+import java.time.ZoneOffset
+import kotlin.math.roundToLong
+import kotlin.reflect.KClass
 
 /**
- * Health Connect export — the Android counterpart to apps/ios/OuraApp/HealthExport.swift.
- * Off by default, toggled in the profile screen.
+ * Hands the ring's data to Health Connect. It only ever writes: it asks for no permission to read.
+ * Off until the user turns it on (ui/HealthScreen.kt).
  *
- * De-duplication uses `Metadata.clientRecordId` / `clientRecordVersion`, the exact analogue
- * of `HKMetadataKeySyncIdentifier` / `HKMetadataKeySyncVersion`: re-exporting replaces the
- * previous version of the same logical record rather than piling up duplicates.
- *
- * Two honest divergences from iOS, both recorded in docs/clients.md:
- *  - HRV goes out as **RMSSD**. HealthKit has `heartRateVariabilitySDNN`; Health Connect
- *    only offers `HeartRateVariabilityRmssdRecord`, so we write the metric it actually
- *    stores rather than relabelling one as the other.
- *  - Profile import can read only **height and weight**. Health Connect has no
- *    date-of-birth or biological-sex record, so age and sex remain manual entry.
+ * What to write is worked out in [HealthPlan]. A list of what was written is kept here, so an export
+ * sends what is new or changed and not years of nights every time.
  */
 object HealthExport {
+    /** How far back the pulse goes at most, and how much of it is looked at again. Nights go back all the way. */
+    private const val FIRST_PULSE_S = 30L * 86_400
+    private const val AGAIN_PULSE_S = 2L * 86_400
+
+    /** Health Connect takes 1000 records at once; an hour of pulse is a big one. */
+    private const val AT_ONCE = 200
+
+    private const val SENT = "health_sent.txt"
+    private const val LAST_AT = "health.export.at"
+    private const val PROBLEM = "health.export.problem"
+    private const val PROVIDER = "com.google.android.apps.healthdata"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val one = Mutex()
 
-    val permissions: Set<String> = setOf(
-        HealthPermission.getWritePermission(SleepSessionRecord::class),
-        HealthPermission.getWritePermission(HeartRateRecord::class),
-        HealthPermission.getWritePermission(HeartRateVariabilityRmssdRecord::class),
-        HealthPermission.getWritePermission(RestingHeartRateRecord::class),
-        HealthPermission.getWritePermission(StepsRecord::class),
-        HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class),
-        HealthPermission.getWritePermission(DistanceRecord::class),
-        HealthPermission.getWritePermission(ExerciseSessionRecord::class),
-        HealthPermission.getReadPermission(HeightRecord::class),
-        HealthPermission.getReadPermission(WeightRecord::class),
-    )
+    /** Whether Health Connect can be used, or has to be installed or updated first. */
+    enum class Status { READY, NEEDS_INSTALL, NOT_HERE }
 
-    fun isAvailable(context: Context): Boolean =
-        HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
+    data class State(val on: Boolean, val lastAtMs: Long?, val problem: String?)
 
-    fun isEnabled(context: Context): Boolean =
-        Prefs.of(context).getBoolean(Prefs.HEALTH_EXPORT_ENABLED, false)
-
-    fun setEnabled(context: Context, enabled: Boolean) {
-        Prefs.of(context).edit().putBoolean(Prefs.HEALTH_EXPORT_ENABLED, enabled).apply()
-        if (!enabled) Prefs.of(context).edit().remove(Prefs.HEALTH_EXPORT_FP).apply()
+    private fun type(kind: HealthKind): KClass<out Record> = when (kind) {
+        HealthKind.SLEEP -> SleepSessionRecord::class
+        HealthKind.HRV -> HeartRateVariabilityRmssdRecord::class
+        HealthKind.RESTING_PULSE -> RestingHeartRateRecord::class
+        HealthKind.PULSE -> HeartRateRecord::class
+        HealthKind.OXYGEN -> OxygenSaturationRecord::class
+        HealthKind.BREATHING -> RespiratoryRateRecord::class
+        HealthKind.STEPS -> StepsRecord::class
+        HealthKind.DISTANCE -> DistanceRecord::class
+        HealthKind.CALORIES -> ActiveCaloriesBurnedRecord::class
     }
 
-    /**
-     * Push the current summary, skipping when nothing has changed since the last push.
-     * Called after each completed load, exactly like the iOS `push()`.
-     */
-    fun push(context: Context, summary: Summary) {
-        if (!isEnabled(context) || !isAvailable(context)) return
-        val fp = fingerprint(summary)
-        if (Prefs.of(context).getString(Prefs.HEALTH_EXPORT_FP, null) == fp) return
-        scope.launch {
-            try {
-                write(context, summary)
-                Prefs.of(context).edit().putString(Prefs.HEALTH_EXPORT_FP, fp).apply()
-                log("health", "exported summary fp=$fp")
-            } catch (e: Throwable) {
-                // A health-export failure must never break the app's own rendering.
-                log("health", "export failed: ${e.message}")
-            }
-        }
+    private fun permission(kind: HealthKind): String = HealthPermission.getWritePermission(type(kind))
+
+    /** The same ones as in the manifest. A permission that is not there too is refused without a word. */
+    val permissions: Set<String> = HealthKind.entries.map(::permission).toSet()
+
+    fun status(context: Context): Status = when (HealthConnectClient.getSdkStatus(context)) {
+        HealthConnectClient.SDK_AVAILABLE -> Status.READY
+        HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> Status.NEEDS_INSTALL
+        else -> Status.NOT_HERE
     }
 
-    private suspend fun write(context: Context, summary: Summary) {
-        val client = HealthConnectClient.getOrCreate(context)
-        val granted = client.permissionController.getGrantedPermissions()
-        if (!granted.containsAll(permissions.filter { it.contains("WRITE") })) {
-            log("health", "write permissions not granted, skipping export")
-            return
-        }
-
-        val records = ArrayList<androidx.health.connect.client.records.Record>()
-
-        for (night in summary.nights) {
-            val start = night.startUnix() ?: continue
-            val end = night.endUnix() ?: continue
-            if (end <= start) continue
-            val id = "openoura.sleep.${night.startDs ?: start}"
-
-            // One in-bed session per night, with the hypnogram as its stages when the
-            // on-device model produced one.
-            val stages = night.stages?.takeIf { it.size > 1 }?.let { codes ->
-                runLengthStages(codes, start, end)
-            } ?: emptyList()
-
-            records.add(
-                SleepSessionRecord(
-                    startTime = Instant.ofEpochSecond(start),
-                    startZoneOffset = null,
-                    endTime = Instant.ofEpochSecond(end),
-                    endZoneOffset = null,
-                    stages = stages,
-                    metadata = Metadata.manualEntry(clientRecordId = id, clientRecordVersion = Instant.now().epochSecond),
-                )
-            )
-
-            night.hrvMs?.let { hrv ->
-                records.add(
-                    HeartRateVariabilityRmssdRecord(
-                        time = Instant.ofEpochSecond(end),
-                        zoneOffset = null,
-                        heartRateVariabilityMillis = hrv,
-                        metadata = Metadata.manualEntry(
-                            clientRecordId = "openoura.hrv.$id",
-                            clientRecordVersion = 1,
-                        ),
-                    )
-                )
-            }
-            night.rhr?.let { rhr ->
-                records.add(
-                    RestingHeartRateRecord(
-                        time = Instant.ofEpochSecond(end),
-                        zoneOffset = null,
-                        beatsPerMinute = rhr.toLong(),
-                        metadata = Metadata.manualEntry(
-                            clientRecordId = "openoura.rhr.$id",
-                            clientRecordVersion = 1,
-                        ),
-                    )
-                )
-            }
-        }
-
-        for ((day, stat) in summary.activityDaily) {
-            val start = dayStartUnix(day) ?: continue
-            val startInstant = Instant.ofEpochSecond(start)
-            val endInstant = startInstant.plusSeconds(86_400)
-            stat.steps?.takeIf { it > 0 }?.let {
-                records.add(
-                    StepsRecord(
-                        startTime = startInstant, startZoneOffset = null,
-                        endTime = endInstant, endZoneOffset = null,
-                        count = it.toLong(),
-                        metadata = Metadata.manualEntry(
-                            clientRecordId = "openoura.steps.$day", clientRecordVersion = 1,
-                        ),
-                    )
-                )
-            }
-            stat.activeKcal?.takeIf { it > 0 }?.let {
-                records.add(
-                    ActiveCaloriesBurnedRecord(
-                        startTime = startInstant, startZoneOffset = null,
-                        endTime = endInstant, endZoneOffset = null,
-                        energy = androidx.health.connect.client.units.Energy.kilocalories(it),
-                        metadata = Metadata.manualEntry(
-                            clientRecordId = "openoura.kcal.$day", clientRecordVersion = 1,
-                        ),
-                    )
-                )
-            }
-            stat.distanceM?.takeIf { it > 0 }?.let {
-                records.add(
-                    DistanceRecord(
-                        startTime = startInstant, startZoneOffset = null,
-                        endTime = endInstant, endZoneOffset = null,
-                        distance = Length.meters(it),
-                        metadata = Metadata.manualEntry(
-                            clientRecordId = "openoura.distance.$day", clientRecordVersion = 1,
-                        ),
-                    )
-                )
-            }
-        }
-
-        // A sleep that was none, or had other times, may have been handed over before that was said.
-        val gone = summary.correctedSleep.map { it.startDs } - summary.nights.mapNotNull { it.startDs }.toSet()
-        if (gone.isNotEmpty()) {
-            client.deleteRecords(SleepSessionRecord::class, emptyList(), gone.map { "openoura.sleep.$it" })
-            client.deleteRecords(HeartRateVariabilityRmssdRecord::class, emptyList(), gone.map { "openoura.hrv.openoura.sleep.$it" })
-            client.deleteRecords(RestingHeartRateRecord::class, emptyList(), gone.map { "openoura.rhr.openoura.sleep.$it" })
-        }
-        if (records.isEmpty()) return
-        // insertRecords upserts on clientRecordId, so a re-export replaces rather than
-        // duplicates — the same contract as HealthKit's sync identifier.
-        client.insertRecords(records)
-    }
-
-    /** Delete everything this app wrote. */
-    fun removeAll(context: Context, onDone: (String) -> Unit) {
-        if (!isAvailable(context)) {
-            onDone("Health Connect is not available on this device.")
-            return
-        }
-        scope.launch {
-            val note = try {
-                val client = HealthConnectClient.getOrCreate(context)
-                val everything = TimeRangeFilter.before(Instant.now().plusSeconds(86_400))
-                client.deleteRecords(SleepSessionRecord::class, everything)
-                client.deleteRecords(HeartRateVariabilityRmssdRecord::class, everything)
-                client.deleteRecords(RestingHeartRateRecord::class, everything)
-                client.deleteRecords(StepsRecord::class, everything)
-                client.deleteRecords(ActiveCaloriesBurnedRecord::class, everything)
-                client.deleteRecords(DistanceRecord::class, everything)
-                client.deleteRecords(ExerciseSessionRecord::class, everything)
-                Prefs.of(context).edit().remove(Prefs.HEALTH_EXPORT_FP).apply()
-                "Removed Ringpile records from Health Connect."
-            } catch (e: Throwable) {
-                "Couldn't remove records: ${e.message}"
-            }
-            withContext(Dispatchers.Main) { onDone(note) }
-        }
-    }
-
-    /**
-     * Prefill height and weight. Age and sex are NOT available — Health Connect has no
-     * record type for either.
-     */
-    fun importProfile(context: Context, onDone: (Profile?, String) -> Unit) {
-        if (!isAvailable(context)) {
-            onDone(null, "Health Connect is not installed on this device.")
-            return
-        }
-        scope.launch {
-            var profile: Profile? = null
-            val note = try {
-                val client = HealthConnectClient.getOrCreate(context)
-                val range = TimeRangeFilter.before(Instant.now())
-                val height = client.readRecords(
-                    ReadRecordsRequest(HeightRecord::class, range, ascendingOrder = false, pageSize = 1)
-                ).records.firstOrNull()?.height?.inMeters
-                val weight = client.readRecords(
-                    ReadRecordsRequest(WeightRecord::class, range, ascendingOrder = false, pageSize = 1)
-                ).records.firstOrNull()?.weight?.inKilograms
-                if (height == null && weight == null) {
-                    "No height or weight found in Health Connect."
-                } else {
-                    profile = Profile(heightM = height, weightKg = weight)
-                    "Imported ${listOfNotNull(height?.let { "height" }, weight?.let { "weight" }).joinToString(" and ")}."
-                }
-            } catch (e: Throwable) {
-                "Health Connect read failed: ${e.message}"
-            }
-            withContext(Dispatchers.Main) { onDone(profile, note) }
-        }
-    }
-
-    /** Skip redundant pushes — same idea as the iOS `fingerprint(summary)`. */
-    internal fun fingerprint(s: Summary): String = buildString {
-        append(s.nights.size).append('|')
-        append(s.correctedSleep.joinToString(",") { "${it.startDs}" }).append(s.nights.sumOf { it.inBedH ?: 0.0 }).append('|')
-        append(s.nights.lastOrNull()?.startDs ?: 0).append('|')
-        append(s.nights.count { (it.stages?.size ?: 0) > 1 }).append('|')
-        append(s.activityDaily.size).append('|')
-        append(s.workouts.size).append('|')
-        append(s.activityDaily.keys.maxOrNull() ?: "")
-    }
-}
-
-/**
- * Nights carry a local wall-clock `start`/`end` (HH:MM) against an onset date, and cross
- * midnight when `end < start`. Health Connect wants absolute instants, so resolve them in
- * the phone's own zone — the same zone whose offset was handed to `build_summary`.
- */
-private fun md.thomas.openoura.data.NightRow.startUnix(): Long? = localUnix(ymd, start)
-
-private fun md.thomas.openoura.data.NightRow.endUnix(): Long? {
-    val s = start ?: return null
-    val e = end ?: return null
-    val base = localUnix(ymd, e) ?: return null
-    // an end earlier in the clock than the start means the night crossed midnight
-    return if (e < s) base + 86_400 else base
-}
-
-private fun localUnix(ymd: String?, hm: String?): Long? {
-    val date = ymd ?: return null
-    val time = hm ?: return null
-    return try {
-        val d = java.time.LocalDate.parse(date)
-        val parts = time.split(":").mapNotNull { it.toIntOrNull() }
-        if (parts.size < 2) return null
-        d.atTime(parts[0], parts[1])
-            .atZone(java.time.ZoneId.systemDefault())
-            .toEpochSecond()
-    } catch (_: Exception) {
-        null
-    }
-}
-
-private fun dayStartUnix(day: String): Long? = try {
-    java.time.LocalDate.parse(day).atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
-} catch (_: Exception) {
-    null
-}
-
-private fun runLengthStages(
-    codes: List<Int>,
-    startUnix: Long,
-    endUnix: Long,
-): List<SleepSessionRecord.Stage> {
-    val out = ArrayList<SleepSessionRecord.Stage>()
-    val epoch = (endUnix - startUnix).toDouble() / codes.size
-    var i = 0
-    while (i < codes.size) {
-        val code = codes[i]
-        var j = i
-        while (j < codes.size && codes[j] == code) j++
-        out.add(
-            SleepSessionRecord.Stage(
-                startTime = Instant.ofEpochSecond(startUnix + (i * epoch).toLong()),
-                endTime = Instant.ofEpochSecond(startUnix + (j * epoch).toLong()),
-                stage = when (code) {
-                    1 -> SleepSessionRecord.STAGE_TYPE_DEEP
-                    2 -> SleepSessionRecord.STAGE_TYPE_LIGHT
-                    3 -> SleepSessionRecord.STAGE_TYPE_REM
-                    else -> SleepSessionRecord.STAGE_TYPE_AWAKE
-                },
-            )
+    fun state(context: Context): State = Prefs.of(context).let { prefs ->
+        State(
+            on = prefs.getBoolean(Prefs.HEALTH_EXPORT_ENABLED, false),
+            lastAtMs = prefs.getLong(LAST_AT, 0L).takeIf { it > 0 },
+            problem = prefs.getString(PROBLEM, null),
         )
-        i = j
     }
-    return out
+
+    fun isEnabled(context: Context): Boolean = state(context).on
+
+    fun setEnabled(context: Context, enabled: Boolean) =
+        Prefs.of(context).edit().putBoolean(Prefs.HEALTH_EXPORT_ENABLED, enabled).remove(PROBLEM).apply()
+
+    /** What the user lets this app write now. It can be taken back in Android's settings at any time. */
+    suspend fun allowed(context: Context): Set<HealthKind> {
+        if (status(context) != Status.READY) return emptySet()
+        val granted = HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
+        return HealthKind.entries.filter { permission(it) in granted }.toSet()
+    }
+
+    /** Health Connect's own page, where every kind can be turned on and off. */
+    fun settings(): Intent = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
+
+    /** Where Android 13 and older get Health Connect from. */
+    fun install(): Intent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$PROVIDER"))
+
+    /** After every load on the screen. */
+    fun push(context: Context, summary: Summary) {
+        if (isEnabled(context)) scope.launch { export(context, summary) }
+    }
+
+    /** After a sync with the app closed, when no screen is there to load anything. */
+    suspend fun afterSync(context: Context) = withContext(Dispatchers.IO) {
+        if (isEnabled(context)) export(context, Core.base(context))
+    }
+
+    /** Write what is new. Never throws: this must not break a sync or a screen. Answers what went wrong. */
+    suspend fun export(context: Context, summary: Summary): String? = one.withLock {
+        withContext(Dispatchers.IO) {
+            if (summary.error != null || !isEnabled(context) || status(context) != Status.READY) return@withContext null
+            val problem = try {
+                write(context, summary)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.message ?: e.toString()
+            }
+            Prefs.of(context).edit().apply {
+                if (problem == null) putLong(LAST_AT, System.currentTimeMillis()).remove(PROBLEM) else putString(PROBLEM, problem)
+            }.apply()
+            if (problem != null) log("health", "export FAILED: $problem")
+            problem
+        }
+    }
+
+    private suspend fun write(context: Context, summary: Summary): String? {
+        val may = allowed(context)
+        if (may.isEmpty()) return "Health Connect no longer lets this app write anything."
+        val client = HealthConnectClient.getOrCreate(context)
+        val sent = LinkedHashMap(read(context))
+        val now = System.currentTimeMillis() / 1000
+
+        val pulses = if (HealthKind.PULSE !in may) emptyList() else {
+            // From where it stopped, so nothing is missed after a week without a sync.
+            val last = sent.values.filter { it.kind == HealthKind.PULSE }.maxOfOrNull { it.to } ?: 0L
+            // From a whole hour on, or the first one would be replaced by the rest of itself.
+            val from = maxOf(last - AGAIN_PULSE_S, now - FIRST_PULSE_S) / 3600 * 3600
+            Core.signals(context, from.toDouble(), now.toDouble()).of(VitalKind.HEART_RATE)
+        }
+        val plan = HealthPlan.of(summary, pulses, ZoneLog.clock(context), now, ProfileStore.path(context).exists())
+
+        val gone = HealthPlan.gone(plan, sent).filterValues { it.kind in may }
+        for ((kind, ids) in gone.entries.groupBy({ it.value.kind }, { it.key })) {
+            client.deleteRecords(type(kind), recordIdsList = emptyList(), clientRecordIdsList = ids)
+            sent -= ids.toSet()
+        }
+
+        val device = Device(type = Device.TYPE_RING, manufacturer = "Oura", model = summary.device?.model)
+        // Higher every time: Health Connect ignores a change that comes with the same version.
+        val version = System.currentTimeMillis()
+        val fresh = HealthPlan.fresh(plan, sent).filter { it.kind in may }
+        for (some in fresh.chunked(AT_ONCE)) {
+            client.insertRecords(some.map { record(it, device, version) })
+            for (it in some) sent[it.id] = HealthSent(it.kind, it.to, it.mark)
+            // After every batch, so that one that is cut short goes on where it stopped.
+            save(context, sent)
+        }
+        // An hour of pulse that old is never looked at again.
+        sent.values.removeAll { it.kind == HealthKind.PULSE && it.to < now - 2 * FIRST_PULSE_S }
+        save(context, sent)
+        log("health", "wrote ${fresh.size} records, took back ${gone.size}")
+        return null
+    }
+
+    private fun record(it: HealthEntry, device: Device, version: Long): Record {
+        val from = Instant.ofEpochSecond(it.from)
+        val to = Instant.ofEpochSecond(it.to)
+        val offFrom = ZoneOffset.ofTotalSeconds(it.offsetFrom)
+        val offTo = ZoneOffset.ofTotalSeconds(it.offsetTo)
+        val about =
+            if (it.told) Metadata.manualEntry(clientRecordId = it.id, clientRecordVersion = version)
+            else Metadata.autoRecorded(device = device, clientRecordId = it.id, clientRecordVersion = version)
+        return when (it.kind) {
+            HealthKind.SLEEP -> SleepSessionRecord(
+                startTime = from, startZoneOffset = offFrom, endTime = to, endZoneOffset = offTo, metadata = about,
+                stages = it.stages.map { s -> SleepSessionRecord.Stage(Instant.ofEpochSecond(s.from), Instant.ofEpochSecond(s.to), stage(s.code)) },
+            )
+            HealthKind.HRV -> HeartRateVariabilityRmssdRecord(time = to, zoneOffset = offTo, heartRateVariabilityMillis = it.value, metadata = about)
+            HealthKind.RESTING_PULSE -> RestingHeartRateRecord(time = to, zoneOffset = offTo, beatsPerMinute = it.value.roundToLong(), metadata = about)
+            HealthKind.PULSE -> HeartRateRecord(
+                startTime = from, startZoneOffset = offFrom, endTime = to, endZoneOffset = offTo, metadata = about,
+                samples = it.pulses.map { (at, bpm) -> HeartRateRecord.Sample(time = Instant.ofEpochSecond(at), beatsPerMinute = bpm.toLong()) },
+            )
+            HealthKind.OXYGEN -> OxygenSaturationRecord(time = to, zoneOffset = offTo, percentage = Percentage(it.value), metadata = about)
+            HealthKind.BREATHING -> RespiratoryRateRecord(time = to, zoneOffset = offTo, rate = it.value, metadata = about)
+            HealthKind.STEPS -> StepsRecord(
+                startTime = from, startZoneOffset = offFrom, endTime = to, endZoneOffset = offTo, count = it.value.roundToLong(), metadata = about,
+            )
+            HealthKind.DISTANCE -> DistanceRecord(
+                startTime = from, startZoneOffset = offFrom, endTime = to, endZoneOffset = offTo, distance = Length.meters(it.value), metadata = about,
+            )
+            HealthKind.CALORIES -> ActiveCaloriesBurnedRecord(
+                startTime = from, startZoneOffset = offFrom, endTime = to, endZoneOffset = offTo, energy = Energy.kilocalories(it.value), metadata = about,
+            )
+        }
+    }
+
+    private fun stage(code: Int): Int = when (code) {
+        1 -> SleepSessionRecord.STAGE_TYPE_DEEP
+        2 -> SleepSessionRecord.STAGE_TYPE_LIGHT
+        3 -> SleepSessionRecord.STAGE_TYPE_REM
+        else -> SleepSessionRecord.STAGE_TYPE_AWAKE
+    }
+
+    /**
+     * Take back everything this app wrote, and stop: the next sync would write it all again. Health
+     * Connect lets an app delete only its own records. Answers what went wrong.
+     */
+    suspend fun removeAll(context: Context): String? = one.withLock {
+        withContext(Dispatchers.IO) {
+            setEnabled(context, false)
+            try {
+                val may = allowed(context)
+                val client = HealthConnectClient.getOrCreate(context)
+                val sent = LinkedHashMap(read(context))
+                // By time and not by name, so that what an earlier install of this app wrote goes too.
+                val everything = TimeRangeFilter.before(Instant.now().plusSeconds(86_400))
+                for (kind in may) {
+                    client.deleteRecords(type(kind), everything)
+                    sent.values.removeAll { it.kind == kind }
+                    save(context, sent)
+                }
+                if (may.isNotEmpty() && sent.isEmpty()) null
+                else "Some of it is still there: allow this app in Health Connect again, and then remove it once more."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.message ?: e.toString()
+            }
+        }
+    }
+
+    private fun file(context: Context) = File(context.filesDir, SENT)
+
+    private fun read(context: Context): Map<String, HealthSent> =
+        file(context).takeIf { it.exists() }?.readText()?.let(HealthPlan::parse).orEmpty()
+
+    private fun save(context: Context, sent: Map<String, HealthSent>) {
+        val next = File(context.filesDir, "$SENT.new")
+        next.writeText(HealthPlan.format(sent))
+        if (!next.renameTo(file(context))) throw IOException("the list of what was written could not be saved")
+    }
 }

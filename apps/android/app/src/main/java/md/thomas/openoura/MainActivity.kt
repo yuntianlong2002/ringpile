@@ -29,7 +29,9 @@ class MainActivity : ComponentActivity() {
     private fun ask(intent: Intent?) {
         // Coming back through the list of recent apps hands over the old intent once more.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        asked = intent.getStringExtra(OPEN)?.let(Route::parse)?.takeIf { it != Route.Home }
+        // Health Connect asks what the app does with it: up to Android 13 the one way, later the other.
+        asked = if (intent.action in ABOUT_HEALTH) Route.Health
+        else intent.getStringExtra(OPEN)?.let(Route::parse)?.takeIf { it != Route.Home }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -39,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val OPEN = "open"
+        private val ABOUT_HEALTH = setOf("androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE", "android.intent.action.VIEW_PERMISSION_USAGE")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

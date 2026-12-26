@@ -1,4 +1,10 @@
-# Ringpile
+# Ringpile HC
+
+> A fork of [Ringpile](https://github.com/twomasc/ringpile) that adds **writing to Android's Health Connect**: sleep with its
+> stages, heart rate, HRV, resting heart rate, blood oxygen, breathing rate, steps, distance and active calories. Turn it on
+> under Settings → Health Connect. It installs beside Ringpile as an app of its own, and is not made or supported by
+> Ringpile's author. The Health Connect part was written by an AI as well.
+
 
 **Your Oura Ring on Android, without an account or a subscription.**
 
@@ -80,7 +86,7 @@ What that means for you:
 
 ## Get it
 
-The newest version is an APK under [Releases](https://github.com/twomasc/ringpile/releases/latest), for phones with
+The newest version is an APK among the files of the latest [Android APK run](https://github.com/yuntianlong2002/ringpile/actions/workflows/android-apk.yml), for phones with
 Android 9 or newer and a 64-bit ARM processor (nearly all of them). Android asks you to allow installing from your browser, since it does not
 come from a store. New versions come when there is something worth having, not on every change.
 

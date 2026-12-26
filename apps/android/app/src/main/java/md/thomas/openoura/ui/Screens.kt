@@ -177,18 +177,11 @@ fun SleepDebtScreen(debt: SleepDebtSummary) {
     }
 }
 
-private const val HEALTH_CONNECT_WORKS = false
-
 /** The profile editor. `profile.json` sits beside the DB, where the Rust summary reads it. */
 @Composable
 fun ProfileScreen(
     initial: Profile?,
     onSave: (Profile) -> Unit,
-    onImportHealth: () -> Unit,
-    healthExportEnabled: Boolean,
-    onHealthExportChange: (Boolean) -> Unit,
-    onRemoveHealthSamples: () -> Unit,
-    healthNote: String?,
     onBack: () -> Unit,
 ) {
     val colors = Obs.colors
@@ -254,40 +247,6 @@ fun ProfileScreen(
             // figures built on them are not shown.
             if (missing != null) Said(if (warned) "$missing Go back once more to leave it as it was." else missing, strong = true)
             BigButton(if (saved) "Saved" else "Save", enabled = !saved && missing == null) { commit() }
-
-            // Not finished: Android is never asked for the permissions this needs, so nothing
-            // was read or written, whatever the switch said.
-            if (!HEALTH_CONNECT_WORKS) return@Column
-
-            Rule("health connect")
-            ActionRow("Import height & weight from Health Connect", onClick = onImportHealth)
-            Text(
-                // An honest divergence: Health Connect has no date-of-birth or biological-sex
-                // record, so unlike iOS we cannot prefill those. Documented in docs/clients.md.
-                "Health Connect stores no date of birth or biological sex, so age and sex stay " +
-                    "manual entry here.",
-                fontFamily = Obs.prose,
-                fontSize = 12.sp,
-                color = colors.muted,
-            )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "write ring data to Health Connect",
-                    fontFamily = Obs.mono,
-                    fontSize = 13.sp,
-                    color = colors.ink2,
-                    modifier = Modifier.weight(1f),
-                )
-                Segmented(
-                    options = listOf("off", "on"),
-                    selectedIndex = if (healthExportEnabled) 1 else 0,
-                    onSelect = { onHealthExportChange(it == 1) },
-                )
-            }
-            ActionRow("Remove Ringpile records from Health Connect", onClick = onRemoveHealthSamples)
-            healthNote?.let {
-                Text(it, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
-            }
         }
     }
 }

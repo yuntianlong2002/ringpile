@@ -40,7 +40,6 @@ import md.thomas.openoura.ble.RingSync
 import md.thomas.openoura.ble.RingSyncWorker
 import md.thomas.openoura.ble.SyncScheduler
 import md.thomas.openoura.data.VitalKind
-import md.thomas.openoura.health.HealthExport
 import md.thomas.openoura.store.ProfileStore
 
 /**
@@ -59,6 +58,7 @@ sealed interface Route {
     data object SleepDebt : Route
     data class Vital(val kind: VitalKind, val day: Boolean = false) : Route
     data object Settings : Route
+    data object Health : Route
     /** How a number is worked out, or the list of them. */
     data class Explain(val how: How?) : Route
 
@@ -74,6 +74,7 @@ sealed interface Route {
         SleepDebt -> "debt"
         is Vital -> "vital ${kind.name}" + if (day) " day" else ""
         Settings -> "settings"
+        Health -> "health"
         is Explain -> "how" + how?.let { " ${it.name}" }.orEmpty()
     }
 
@@ -92,6 +93,7 @@ sealed interface Route {
                 "debt" -> SleepDebt
                 "vital" -> Vital(VitalKind.valueOf(parts[1]), parts.getOrNull(2) == "day")
                 "settings" -> Settings
+                "health" -> Health
                 "how" -> Explain(parts.getOrNull(1)?.let(How::valueOf))
                 else -> Home
             }
@@ -122,8 +124,6 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
         trail = trail + to.format()
     }
     var profileKnown by remember { mutableStateOf(ProfileStore.path(context).exists()) }
-    var healthNote by remember { mutableStateOf<String?>(null) }
-    var healthExportEnabled by remember { mutableStateOf(HealthExport.isEnabled(context)) }
 
     BackHandler(enabled = trail.size > 1) { back() }
 
@@ -277,6 +277,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
             featureLast = s?.featureLast.orEmpty(),
             onOpenRing = { go(Route.Sync) },
             onOpenProfile = { go(Route.Profile) },
+            onOpenHealth = { go(Route.Health) },
             onRestored = {
                 ring.reread()
                 profileKnown = ProfileStore.path(context).exists()
@@ -284,6 +285,8 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
             },
             onOpenHow = { go(Route.Explain(null)) },
         )
+
+        Route.Health -> HealthScreen(s)
 
         Route.Profile -> ProfileScreen(
             initial = s?.profile ?: ProfileStore.load(context),
@@ -294,23 +297,6 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
                 // so a change means the summary has to be rebuilt.
                 vm.reload()
             },
-            onImportHealth = {
-                HealthExport.importProfile(context) { imported, note ->
-                    healthNote = note
-                    imported?.let { ProfileStore.save(context, it); vm.reload() }
-                }
-            },
-            healthExportEnabled = healthExportEnabled,
-            onHealthExportChange = {
-                healthExportEnabled = it
-                HealthExport.setEnabled(context, it)
-                healthNote = if (it) "Ring data will be written to Health Connect after each load."
-                else "Health Connect export is off."
-            },
-            onRemoveHealthSamples = {
-                HealthExport.removeAll(context) { note -> healthNote = note }
-            },
-            healthNote = healthNote,
             onBack = ::back,
         )
     }

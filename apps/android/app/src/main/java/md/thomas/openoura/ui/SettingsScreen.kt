@@ -60,7 +60,7 @@ private val EXAMPLE_NIGHT = listOf(2 to 4, 2 to 2, 9 to 1, 4 to 2, 4 to 3, 1 to 
 
 /** What can be set, with how it stands now on every line; the long parts fold out. */
 @Composable
-fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfile: () -> Unit, onOpenRing: () -> Unit, onRestored: () -> Unit, onOpenHow: () -> Unit) {
+fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfile: () -> Unit, onOpenHealth: () -> Unit, onOpenRing: () -> Unit, onRestored: () -> Unit, onOpenHow: () -> Unit) {
     val context = LocalContext.current
     val backedUp = rememberSaveable { Backup.state(context).on }
     Sheet("Settings") {
@@ -71,7 +71,7 @@ fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfi
         ) {
             // First while there is no backup, since that is what most needs doing. It stays put until
             // the page is opened anew, so nothing jumps under the finger that turns it on.
-            if (!backedUp) DataPart(onOpenProfile, onRestored)
+            if (!backedUp) DataPart(onOpenProfile, onOpenHealth, onRestored)
 
             Rule("look")
             Segmented(Look.entries.map { it.label }, Look.now.ordinal, onSelect = { Look.choose(context, Look.entries[it]) })
@@ -88,7 +88,7 @@ fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfi
 
             ReminderPart()
 
-            if (backedUp) DataPart(onOpenProfile, onRestored)
+            if (backedUp) DataPart(onOpenProfile, onOpenHealth, onRestored)
 
             FeaturesPart(ring, featureLast)
 
@@ -116,10 +116,11 @@ private fun FeaturesPart(ring: RingSync, featureLast: Map<String, Double>) {
 }
 
 @Composable
-private fun DataPart(onOpenProfile: () -> Unit, onRestored: () -> Unit) {
+private fun DataPart(onOpenProfile: () -> Unit, onOpenHealth: () -> Unit, onRestored: () -> Unit) {
     Rule("your data")
     BackupPart(onRestored)
     ActionRow("You: age, height, weight", go = true, onClick = onOpenProfile)
+    ActionRow("Health Connect", go = true, onClick = onOpenHealth)
 }
 
 @Composable
@@ -127,10 +128,10 @@ private fun AboutPart() {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty().replace("-lite", "") }
     ObsStat(stringResource(R.string.app_name), version)
-    Said("Everything is kept on this phone, and the app has no access to the internet. Nearly all of it is written by an AI. It is not a medical device.")
+    Said("Everything is kept on this phone, and the app has no access to the internet. Other apps see something only if you turn on Health Connect. Nearly all of it is written by an AI. It is not a medical device.")
     // The link opens in the browser; the app itself still goes nowhere.
     ActionRow("New versions and the code on GitHub", go = true) {
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/twomasc/ringpile"))) }
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/yuntianlong2002/ringpile"))) }
     }
 }
 

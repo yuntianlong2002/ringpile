@@ -312,7 +312,6 @@ object Prefs {
     /** The ring this app paired in Android itself, so it is told apart from the official app's. */
     const val BONDED_RING = "ring.bonded-address"
     const val HEALTH_EXPORT_ENABLED = "health.export.enabled"
-    const val HEALTH_EXPORT_FP = "health.export.fp"
 
     fun of(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -12,6 +12,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import md.thomas.openoura.backup.Backup
 import md.thomas.openoura.diag.Diagnostics.log
+import md.thomas.openoura.health.HealthExport
 import md.thomas.openoura.notify.Reminders
 import uniffi.oura_core.SyncReport
 
@@ -91,6 +92,8 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         RingWatch.after(applicationContext, synced = report != null)
         runCatching { Reminders.afterSync(applicationContext, synced = report != null) }
             .onFailure { log("remind", "FAILED: $it") }
+        // Last, since it may take a while the first time; the ring is let go by now.
+        if (report != null) HealthExport.afterSync(applicationContext)
 
         // Return success either way: the engine already ran its own in-run retries, and a
         // periodic worker reschedules itself regardless. Reporting `retry`

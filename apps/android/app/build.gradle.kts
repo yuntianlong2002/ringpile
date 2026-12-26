@@ -43,7 +43,7 @@ android {
         minSdk = 28
         targetSdk = 36
         versionCode = commits()
-        versionName = "0.6.0"
+        versionName = "0.6.0-hc1"
         ndk {
             // 64-bit only, matching the iOS arm64-only slice policy.
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -57,8 +57,8 @@ android {
     productFlavors {
         create("lite") {
             dimension = "models"
-            // An id of its own: installs beside a build of the project's, never over it.
-            applicationId = "dk.rph.openoura"
+            // An id of its own: installs beside Ringpile and Open Health, never over them.
+            applicationId = "io.github.yuntianlong2002.ringpile"
             versionNameSuffix = "-lite"
             // Phones, and the emulator on an Apple Silicon Mac (build-mac.sh).
             ndk { abiFilters.clear(); abiFilters += "arm64-v8a" }
