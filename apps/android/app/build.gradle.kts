@@ -44,6 +44,7 @@ android {
         targetSdk = 36
         versionCode = commits()
         versionName = "0.6.0-hc1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // 64-bit only, matching the iOS arm64-only slice policy.
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -60,8 +61,12 @@ android {
             // An id of its own: installs beside Ringpile and Open Health, never over them.
             applicationId = "io.github.yuntianlong2002.ringpile"
             versionNameSuffix = "-lite"
-            // Phones, and the emulator on an Apple Silicon Mac (build-mac.sh).
-            ndk { abiFilters.clear(); abiFilters += "arm64-v8a" }
+            // Phones, and the emulator on an Apple Silicon Mac (build-mac.sh). -Pemulator: the one in CI too.
+            ndk {
+                abiFilters.clear()
+                abiFilters += "arm64-v8a"
+                if (project.hasProperty("emulator")) abiFilters += "x86_64"
+            }
         }
         create("full") {
             dimension = "models"
@@ -173,6 +178,9 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.rules)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.work.runtime.ktx)

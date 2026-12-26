@@ -53,3 +53,4 @@ nssa_cache.json
 __pycache__/
 apps/ios/OuraApp/project-model-validation.yml
 tools/oura_tokens.txt
+apps/android/check/

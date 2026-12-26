@@ -179,12 +179,13 @@ The fork changes the Android app and the shared core, not the other two clients.
   `heartRateVariabilitySDNN`; Health Connect only offers
   `HeartRateVariabilityRmssdRecord`. The `rmssd()` function already exported by `oura-core`
   is what feeds it, so the number is honest rather than a relabelled SDNN.
-- **Partial profile import**: Health Connect has no date-of-birth or biological-sex record,
-  so the Android importer can prefill only height and weight. Age and sex stay manual entry.
-  `HealthProfileImporter` on iOS reads all four.
+- **Health Connect is only written to** (this fork: `data/HealthPlan.kt`, `health/HealthExport.kt`, `ui/HealthScreen.kt`).
+  Height and weight are not imported, unlike on iOS, so the app needs no permission to read. Besides what iOS writes there
+  are blood oxygen and breathing rate, one of each a night; workouts are not written.
 - **Sample de-duplication** uses Health Connect's `Metadata.clientRecordId` /
   `clientRecordVersion` instead of `HKMetadataKeySyncIdentifier` / `SyncVersion`. Same
-  semantics — an upsert keyed by our own id — different spelling.
+  semantics — an upsert keyed by our own id — different spelling. The version has to go up every time:
+  Health Connect ignores a change that comes with the same one.
 
 ### The on-device model runtime
 

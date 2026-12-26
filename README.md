@@ -86,7 +86,7 @@ What that means for you:
 
 ## Get it
 
-The newest version is an APK among the files of the latest [Android APK run](https://github.com/yuntianlong2002/ringpile/actions/workflows/android-apk.yml), for phones with
+The newest build is on the branch `apk`, unsigned; see the [Android APK run](https://github.com/yuntianlong2002/ringpile/actions/workflows/android-apk.yml), for phones with
 Android 9 or newer and a 64-bit ARM processor (nearly all of them). Android asks you to allow installing from your browser, since it does not
 come from a store. New versions come when there is something worth having, not on every change.
 
