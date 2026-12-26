@@ -12,6 +12,7 @@ import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -28,15 +29,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 import java.time.Instant
 import java.time.LocalDate
 import kotlin.reflect.KClass
 
 /** Against the real Health Connect of an emulator (Android 14 or later), and not a stand-in. */
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class HealthExportTest {
     @get:Rule
     val granted: GrantPermissionRule = GrantPermissionRule.grant(*HealthExport.permissions.toTypedArray())
@@ -51,7 +55,10 @@ class HealthExportTest {
     )
 
     private fun <T : Record> read(type: KClass<T>): List<T> = runBlocking {
-        client.readRecords(ReadRecordsRequest(type, TimeRangeFilter.before(Instant.now().plusSeconds(60)))).records
+        // Only what is asked for as this app's own is not cut off at 30 days.
+        client.readRecords(
+            ReadRecordsRequest(type, TimeRangeFilter.before(Instant.now().plusSeconds(60)), dataOriginFilter = setOf(DataOrigin(context.packageName)))
+        ).records
     }
 
     @Before
@@ -111,11 +118,13 @@ class HealthExportTest {
         assertTrue(!HealthExport.isEnabled(context))
     }
 
-    /** Two hundred records go at once; two years of nights are many times that. */
+    /** Two hundred records go at once; two years of nights are many times that. Runs last: see check-emulator.sh. */
     @Test
-    fun twoYearsOfNightsGoAtOnce() = runBlocking {
+    fun yearsOfNightsGoAndComeBackOut() = runBlocking {
         val nights = (1..730).map { night(now - it * 86_400L) }
         assertNull(HealthExport.export(context, Summary(nights = nights)))
         assertEquals(730, read(SleepSessionRecord::class).size)
+        assertNull(HealthExport.removeAll(context))
+        assertEquals(0, read(SleepSessionRecord::class).size)
     }
 }

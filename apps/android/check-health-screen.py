@@ -29,7 +29,7 @@ def find(*texts, seconds=25):
     while time.time() < end:
         for want in texts:
             for text, box in nodes():
-                if text.strip().startswith(want):
+                if text.strip() == want:
                     return want, box
         time.sleep(1)
     return None, None
@@ -49,6 +49,10 @@ shot("page")
 tap("Write to Health Connect")
 time.sleep(3)
 shot("android-asks")
+# Only the first app that ever asks gets this one.
+if find("Get started", seconds=3)[1]:
+    tap("Get started")
+    shot("android-asks-what")
 tap("Allow all")
 shot("all-chosen")
 tap("Allow")
