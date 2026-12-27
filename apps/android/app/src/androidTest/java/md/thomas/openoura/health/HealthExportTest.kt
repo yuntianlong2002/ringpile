@@ -14,6 +14,7 @@ import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SkinTemperatureRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -59,7 +60,10 @@ class HealthExportTest {
     )
 
     private fun <T : Record> read(type: KClass<T>): List<T> = runBlocking {
-        client.readRecords(ReadRecordsRequest(type, TimeRangeFilter.before(Instant.now().plusSeconds(60)))).records
+        // Its own ones only: from Android 15 on, asking for more without the permission is refused.
+        client.readRecords(
+            ReadRecordsRequest(type, TimeRangeFilter.before(Instant.now().plusSeconds(60)), dataOriginFilter = setOf(DataOrigin(context.packageName))),
+        ).records
     }
 
     @Before

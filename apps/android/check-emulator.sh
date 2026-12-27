@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run by .github/workflows/android-apk.yml with an emulator up. Every part runs, also after one failed.
 cd "$(dirname "$0")" && mkdir -p check && bad=0
+# The emulator is slow, and its home screen likes to say so on top of everything.
+adb shell settings put global hide_error_dialogs 1
 ./gradlew --no-daemon -Pemulator :app:connectedLiteDebugAndroidTest > check/tests.txt 2>&1 || bad=1
 tail -40 check/tests.txt
 adb pull /data/local/tmp/sleep-need.png check/sleep-need.png
