@@ -8,6 +8,7 @@ import md.thomas.openoura.data.MoveBook
 import md.thomas.openoura.data.SleepBook
 import md.thomas.openoura.data.RingFeature
 import md.thomas.openoura.data.Profile
+import md.thomas.openoura.data.SleepNeed
 import md.thomas.openoura.data.Summary
 import md.thomas.openoura.data.SummaryJson
 import uniffi.oura_core.backupDatabase
@@ -226,6 +227,28 @@ object BreathStore {
         val tmp = File(context.filesDir, "$FILE.tmp")
         tmp.writeText(SummaryJson.encodeToString(BreathBook.serializer(), book))
         tmp.renameTo(File(context.filesDir, FILE))
+    }
+}
+
+/** The hours of sleep the wearer says they need; none: the core works it out. In the backup, and read by the core. */
+object SleepNeedStore {
+    const val FILE = "sleep_need.json"
+
+    fun load(context: Context): Double? = try {
+        SummaryJson.decodeFromString(SleepNeed.serializer(), File(context.filesDir, FILE).readText()).hours
+    } catch (_: Exception) {
+        null
+    }
+
+    fun save(context: Context, hours: Double?) {
+        val f = File(context.filesDir, FILE)
+        if (hours == null) {
+            f.delete()
+            return
+        }
+        val tmp = File(context.filesDir, "$FILE.tmp")
+        tmp.writeText(SummaryJson.encodeToString(SleepNeed.serializer(), SleepNeed(hours)))
+        tmp.renameTo(f)
     }
 }
 

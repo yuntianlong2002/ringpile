@@ -6,8 +6,16 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-/** The kinds of record this app hands to Health Connect. */
-enum class HealthKind { SLEEP, HRV, RESTING_PULSE, PULSE, OXYGEN, BREATHING, STEPS, DISTANCE, CALORIES }
+/**
+ * The kinds of record this app hands to Health Connect. HRV and oxygen go there twice: a night's one
+ * number at waking, which is what most apps show for a day, and the readings it was made of.
+ */
+enum class HealthKind {
+    SLEEP, HRV, HRV_CURVE, RESTING_PULSE, PULSE, OXYGEN, OXYGEN_CURVE, BREATHING, SKIN_TEMPERATURE, STEPS, DISTANCE, CALORIES;
+
+    /** Readings through the day or night. They only go back so far, and so does what is remembered of them. */
+    val isReadings: Boolean get() = this == PULSE || this == HRV_CURVE || this == OXYGEN_CURVE
+}
 
 /** One stretch of a night: from and to in unix seconds, and 1 deep, 2 light, 3 REM, 4 awake. */
 data class HealthStage(val from: Long, val to: Long, val code: Int)
@@ -27,6 +35,8 @@ data class HealthEntry(
     val value: Double = 0.0,
     val stages: List<HealthStage> = emptyList(),
     val pulses: List<Pair<Long, Int>> = emptyList(),
+    /** Skin temperature: when, and how far from [value], which is the wearer's usual, in °C. */
+    val warmth: List<Pair<Long, Double>> = emptyList(),
     /** Told by the wearer and not measured. */
     val told: Boolean = false,
 ) {
@@ -47,20 +57,77 @@ object HealthPlan {
     private const val DAY = 86_400L
     private const val HOUR = 3_600L
     private const val MINUTE = 60.0
+    private const val FIVE = 300L
+
+    /** The usual skin temperature: the middle of up to so many nights before, and of no fewer than so many. */
+    private const val USUAL_MOST = 30
+    private const val USUAL_LEAST = 5
 
     /** Kinds that belong to a night, and go when the night turns out to be none. */
     private val OF_A_NIGHT = setOf(
-        HealthKind.SLEEP, HealthKind.HRV, HealthKind.RESTING_PULSE, HealthKind.OXYGEN, HealthKind.BREATHING,
+        HealthKind.SLEEP, HealthKind.HRV, HealthKind.RESTING_PULSE, HealthKind.OXYGEN, HealthKind.BREATHING, HealthKind.SKIN_TEMPERATURE,
     )
 
     /**
-     * [clock] gives the seconds the wearer's clock was off from UTC at a moment. Calories need a
+     * [readings] has every single one [since] a moment (unix) on a whole hour; what is older is not
+     * in there, so nothing can be said about it. [clock] gives the seconds the wearer's clock was off from UTC at a moment. Calories need a
      * [knownBody]: with a guessed weight they are nobody's.
      */
-    fun of(s: Summary, pulses: List<Sample>, clock: (Double) -> Double, now: Long, knownBody: Boolean): List<HealthEntry> =
+    fun of(s: Summary, readings: Signals, since: Long, clock: (Double) -> Double, now: Long, knownBody: Boolean): List<HealthEntry> =
         s.nights.flatMap { night(it, clock, now) } +
+            warmth(s.nights, samples(readings.temp, 25.0..42.0, now), since, clock, now) +
             s.activityDaily.entries.sortedBy { it.key }.flatMap { (day, stat) -> day(day, stat, clock, now, knownBody) } +
-            pulse(pulses, clock, now)
+            pulse(samples(readings.hr, 25.0..250.0, now), clock) +
+            curve(HealthKind.HRV_CURVE, "hrvs", samples(readings.hrv, 1.0..200.0, now), clock) +
+            curve(HealthKind.OXYGEN_CURVE, "spo2s", samples(readings.spo2, 50.0..100.0, now), clock)
+
+    /** Straight from the core, in its own units: [Signals.of] turns degrees into what the screen shows. */
+    private fun samples(pairs: List<List<Double>>, within: ClosedFloatingPointRange<Double>, now: Long): List<Sample> =
+        pairs.filter { it.size == 2 && it[0].isFinite() && it[1].isFinite() && it[1] in within && it[0] < now - 1 }.map { Sample(it[0], it[1]) }
+
+    /** One record for every five minutes with a reading: the middle one, at the time of the first. */
+    private fun curve(kind: HealthKind, what: String, samples: List<Sample>, clock: (Double) -> Double): List<HealthEntry> =
+        inFives(samples).map { (five, at, value) ->
+            val off = clock(at.toDouble()).roundToInt()
+            HealthEntry(kind, "ringpile.$what.$five", at, at, off, off, value = value)
+        }
+
+    private fun inFives(samples: List<Sample>): List<Triple<Long, Long, Double>> =
+        samples.groupBy { floor(it.at / FIVE).toLong() }.toSortedMap().map { (five, inIt) ->
+            Triple(five, inIt.minOf { it.at }.toLong(), middle(inIt.map { it.value }))
+        }
+
+    private fun middle(values: List<Double>): Double = values.sorted().let { (it[it.size / 2] + it[(it.size - 1) / 2]) / 2 }
+
+    private fun hundredths(x: Double) = (x * 100).roundToLong() / 100.0
+
+    /**
+     * How warm the skin was through each night, as steps away from the wearer's usual. What is usual
+     * comes from the nights before only, so that a night never changes once it is written. Until there
+     * are enough of them the night is its own usual, and says how it went but not whether it was warm.
+     */
+    private fun warmth(nights: List<NightRow>, samples: List<Sample>, since: Long, clock: (Double) -> Double, now: Long): List<HealthEntry> {
+        val before = ArrayList<Double>()
+        val out = ArrayList<HealthEntry>()
+        for (night in nights.filter { it.startUnix != null }.sortedBy { it.startUnix }) {
+            val sleep = night(night, clock, now).firstOrNull() ?: continue
+            val typical = night.skinTemp?.takeIf { it.isFinite() }
+            val usual = before.takeLast(USUAL_MOST).takeIf { it.size >= USUAL_LEAST }?.let(::middle)
+            if (typical != null) before += typical
+            // One that began before the readings do would be written cut short.
+            if (sleep.from < since) continue
+            val curve = inFives(samples.filter { it.at >= sleep.from && it.at < sleep.to })
+                .map { (_, at, value) -> at.coerceAtLeast(sleep.from) to value }
+            if (curve.size < 2) continue
+            val off = if (usual != null && typical != null) typical - usual else 0.0
+            val base = hundredths(middle(curve.map { it.second }) - off)
+            out += sleep.copy(
+                kind = HealthKind.SKIN_TEMPERATURE, id = sleep.id.replace(".sleep.", ".warmth."), value = base,
+                stages = emptyList(), told = false, warmth = curve.map { (at, c) -> at to hundredths(c - base) },
+            )
+        }
+        return out
+    }
 
     private fun night(night: NightRow, clock: (Double) -> Double, now: Long): List<HealthEntry> {
         val from = night.startUnix?.takeIf { it.isFinite() }?.roundToLong() ?: return emptyList()
@@ -133,8 +200,8 @@ object HealthPlan {
     }
 
     /** One value a minute, their median, in one record for every hour. */
-    private fun pulse(samples: List<Sample>, clock: (Double) -> Double, now: Long): List<HealthEntry> =
-        Timeline.thinned(samples.filter { it.at.isFinite() && it.value.isFinite() && it.value in 25.0..250.0 && it.at < now - 1 }, MINUTE)
+    private fun pulse(samples: List<Sample>, clock: (Double) -> Double): List<HealthEntry> =
+        Timeline.thinned(samples, MINUTE)
             .groupBy { floor(it.at / HOUR).toLong() }
             .map { (hour, inIt) ->
                 val pulses = inIt.map { it.at.toLong() to it.value.roundToInt() }.distinctBy { it.first }
@@ -159,7 +226,11 @@ object HealthPlan {
     fun gone(plan: List<HealthEntry>, sent: Map<String, HealthSent>): Map<String, HealthSent> {
         val since = plan.filter { it.kind == HealthKind.SLEEP }.minOfOrNull { it.from } ?: return emptyMap()
         val now = plan.mapTo(HashSet()) { it.id }
-        return sent.filter { (id, it) -> it.kind in OF_A_NIGHT && it.to > since && id !in now }
+        // Its readings may be too old to be in the plan while the night still is: then it stays.
+        fun nightStands(id: String) = id.replace(".warmth.", ".sleep.") in now
+        return sent.filter { (id, it) ->
+            it.kind in OF_A_NIGHT && it.to > since && id !in now && !(it.kind == HealthKind.SKIN_TEMPERATURE && nightStands(id))
+        }
     }
 
     fun format(sent: Map<String, HealthSent>): String =

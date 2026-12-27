@@ -5,11 +5,13 @@ import android.content.pm.PackageManager
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
+import androidx.health.connect.client.records.SkinTemperatureRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -22,6 +24,7 @@ import md.thomas.openoura.data.DailyStat
 import md.thomas.openoura.data.HealthKind
 import md.thomas.openoura.data.NightRow
 import md.thomas.openoura.data.Profile
+import md.thomas.openoura.data.Signals
 import md.thomas.openoura.data.Summary
 import md.thomas.openoura.store.ProfileStore
 import org.junit.Assert.assertEquals
@@ -37,12 +40,14 @@ import java.time.Instant
 import java.time.LocalDate
 import kotlin.reflect.KClass
 
-/** Against the real Health Connect of an emulator (Android 14 or later), and not a stand-in. */
+/** Against the real Health Connect of an emulator (Android 15 or later), and not a stand-in. */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class HealthExportTest {
     @get:Rule
-    val granted: GrantPermissionRule = GrantPermissionRule.grant(*HealthExport.permissions.toTypedArray())
+    val granted: GrantPermissionRule = GrantPermissionRule.grant(
+        *HealthExport.permissions(InstrumentationRegistry.getInstrumentation().targetContext).toTypedArray(),
+    )
 
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val client by lazy { HealthConnectClient.getOrCreate(context) }
@@ -67,7 +72,8 @@ class HealthExportTest {
     @Test
     fun everyPermissionIsInTheManifest() {
         val declared = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().toSet()
-        assertEquals(emptySet<String>(), HealthExport.permissions - declared)
+        assertEquals(emptySet<String>(), HealthExport.permissions(context) - declared)
+        // Android 15 has a place for all of them.
         assertEquals(HealthKind.entries.toSet(), runBlocking { HealthExport.allowed(context) })
     }
 
@@ -112,6 +118,35 @@ class HealthExportTest {
         assertNull(HealthExport.removeAll(context))
         assertEquals(0, read(SleepSessionRecord::class).size + read(StepsRecord::class).size)
         assertTrue(!HealthExport.isEnabled(context))
+    }
+
+    @Test
+    fun readingsGoThereAsCurves() = runBlocking {
+        val end = now - 3600
+        val nights = (6 downTo 0).map { night(end - it * 86_400L).copy(skinTemp = if (it == 0) 35.4 else 35.0) }
+        val from = nights.last().startUnix!!.toLong()
+        fun every(step: Int, value: (Long) -> Double) = (from until end step step.toLong()).map { listOf(it.toDouble(), value(it)) }
+        val readings = Signals(
+            hr = every(10) { 55.0 + it / 60 % 5 }, hrv = every(300) { 40.0 + it / 300 % 7 }, temp = every(30) { 34.0 + it / 300 % 2 * 0.2 },
+            spo2 = every(60) { 96.0 },
+        )
+        val summary = Summary(nights = nights)
+        assertNull(HealthExport.export(context, summary) { _, _ -> readings })
+        assertTrue(read(HeartRateRecord::class).sumOf { it.samples.size } >= 8 * 60 - 1)
+        // One for each night at waking, and one every five minutes of the last.
+        assertTrue(read(HeartRateVariabilityRmssdRecord::class).size in 7 + 96..7 + 97)
+        assertTrue(read(OxygenSaturationRecord::class).size in 7 + 96..7 + 97)
+        val warmth = read(SkinTemperatureRecord::class).single()
+        assertTrue(warmth.deltas.size in 96..97)
+        assertEquals(0.4, warmth.deltas.map { it.delta.inCelsius }.average(), 0.03)
+        assertEquals(34.1, warmth.baseline!!.inCelsius + warmth.deltas.map { it.delta.inCelsius }.average(), 0.03)
+
+        // The same once more changes nothing, and everything can be taken back.
+        val before = read(HeartRateVariabilityRmssdRecord::class).map { it.metadata.id to it.metadata.lastModifiedTime }.toSet()
+        assertNull(HealthExport.export(context, summary) { _, _ -> readings })
+        assertEquals(before, read(HeartRateVariabilityRmssdRecord::class).map { it.metadata.id to it.metadata.lastModifiedTime }.toSet())
+        assertNull(HealthExport.removeAll(context))
+        assertEquals(0, read(SkinTemperatureRecord::class).size + read(HeartRateRecord::class).size + read(OxygenSaturationRecord::class).size)
     }
 
     /**

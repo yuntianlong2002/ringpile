@@ -43,7 +43,7 @@ android {
         minSdk = 28
         targetSdk = 36
         versionCode = commits()
-        versionName = "0.6.0-hc1"
+        versionName = "0.6.0-hc2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // 64-bit only, matching the iOS arm64-only slice policy.

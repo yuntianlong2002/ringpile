@@ -41,6 +41,7 @@ import md.thomas.openoura.ble.RingSyncWorker
 import md.thomas.openoura.ble.SyncScheduler
 import md.thomas.openoura.data.VitalKind
 import md.thomas.openoura.store.ProfileStore
+import md.thomas.openoura.store.SleepNeedStore
 
 /**
  * Destinations. iOS presents these as sheets over a single root; here they are
@@ -250,7 +251,10 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
 
         Route.SleepDebt -> {
             val debt = s?.sleepDebt
-            if (debt != null) SleepDebtScreen(debt)
+            if (debt != null) SleepDebtScreen(debt, told = SleepNeedStore.load(context)) {
+                SleepNeedStore.save(context, it)
+                vm.reload()
+            }
         }
 
         is Route.Vital -> if (s != null) VitalTrendScreen(

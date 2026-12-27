@@ -68,7 +68,7 @@ jobs:
           APK="$(ls apps/android/app/build/outputs/apk/lite/release/*.apk)"
           "$TOOLS/aapt2" dump permissions "$APK" | tee permissions.txt
           ! grep -q 'android.permission.INTERNET' permissions.txt
-          test "$(grep -c 'android.permission.health.WRITE_' permissions.txt)" = 9
+          test "$(grep -c 'android.permission.health.WRITE_' permissions.txt)" = 10
           mkdir -p out && cp "$APK" out/ && cp "$TOOLS/lib/apksigner.jar" out/ && cp permissions.txt out/
       - uses: actions/upload-artifact@v4
         with:
@@ -106,7 +106,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 35 # the first with a place for skin temperature
           target: google_apis
           arch: x86_64
           profile: pixel_6

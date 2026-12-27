@@ -181,7 +181,11 @@ The fork changes the Android app and the shared core, not the other two clients.
   is what feeds it, so the number is honest rather than a relabelled SDNN.
 - **Health Connect is only written to** (this fork: `data/HealthPlan.kt`, `health/HealthExport.kt`, `ui/HealthScreen.kt`).
   Height and weight are not imported, unlike on iOS, so the app needs no permission to read. Besides what iOS writes there
-  are blood oxygen and breathing rate, one of each a night; workouts are not written.
+  are blood oxygen, breathing rate and skin temperature, and HRV and oxygen as five-minute readings of the last 30 days
+  besides the one number a night; workouts are not written.
+- **A sleep need of one's own** (`sleep_need.json`, `{"hours": 7}`, beside the DB) goes before the worked-out one in
+  `oura-summary` for sleep debt and readiness. Only Android has a control for it (`SleepDebtScreen`). iOS's recomputed
+  sleep debt does not know it, and the web dashboard's cache does not notice the file changing.
 - **Sample de-duplication** uses Health Connect's `Metadata.clientRecordId` /
   `clientRecordVersion` instead of `HKMetadataKeySyncIdentifier` / `SyncVersion`. Same
   semantics — an upsert keyed by our own id — different spelling. The version has to go up every time:

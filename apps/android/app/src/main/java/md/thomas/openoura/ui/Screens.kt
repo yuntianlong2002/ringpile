@@ -122,11 +122,18 @@ fun AllDaysScreen(s: Summary, onOpenDay: (String) -> Unit) {
     }
 }
 
+/** [told] is the need the wearer set, in hours, and [onNeed] a new one; null leaves it to the app. */
 @Composable
-fun SleepDebtScreen(debt: SleepDebtSummary) {
+fun SleepDebtScreen(debt: SleepDebtSummary, told: Double?, onNeed: (Double?) -> Unit) {
     val colors = Obs.colors
     val context = LocalContext.current
     var cumulative by remember { mutableStateOf(LastView.debtCumulative(context)) }
+    // Kept here as well: the numbers above follow a moment later.
+    var need by remember { mutableStateOf(told) }
+    fun set(hours: Double?) {
+        need = hours
+        onNeed(hours)
+    }
     Sheet("Sleep debt") {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -171,7 +178,22 @@ fun SleepDebtScreen(debt: SleepDebtSummary) {
                     )
                 }
             }
-            Said("You need about ${fmtMinutes(debt.needH * 60)} a night. There is sleep from ${debt.validDays} of the last ${debt.windowDays} days, naps included.")
+            Said((if (debt.needTold) "Counted against the ${fmtMinutes(debt.needH * 60)} a night you set." else "You need about ${fmtMinutes(debt.needH * 60)} a night.") + " There is sleep from ${debt.validDays} of the last ${debt.windowDays} days, naps included.")
+            Rule("the sleep you need")
+            Toggle(
+                "Set it yourself",
+                "Otherwise it is 8 hours at first, and your own average, from 7 to 9 hours, once there are 14 days.",
+                need != null,
+            ) { on -> set(if (on) debt.needH else null) }
+            need?.let { hours ->
+                Text(fmtMinutes(hours * 60), fontFamily = Obs.mono, fontSize = 22.sp, color = colors.ink)
+                Segmented(
+                    options = listOf("15 min less", "15 min more"),
+                    selectedIndex = -1,
+                    onSelect = { set((hours + if (it == 0) -0.25 else 0.25).coerceIn(5.0, 11.0)) },
+                )
+                Said("Sleep debt and readiness are worked out again with it.")
+            }
             HowLink(How.SLEEP_DEBT)
         }
     }

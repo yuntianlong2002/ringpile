@@ -121,7 +121,7 @@ enum class How(
         "Sleep debt and your need", Made.ESTIMATE,
         "How much sleep you are behind, counted over the last 14 days.",
         listOf(
-            "What you need is your own average over the last 90 days, without the unusually short and long ones. It is kept between 7 and 9 hours and rounded to a quarter. Until there are 14 days it is 8 hours.",
+            "What you need is your own average over the last 90 days, without the unusually short and long ones. It is kept between 7 and 9 hours and rounded to a quarter. Until there are 14 days it is 8 hours. A need you set yourself goes before all of that, for every day.",
             "All sleep that ended on a day counts, naps too.",
             "Each day's shortfall is added up. The newest day counts in full and the oldest a quarter. A longer night pays back.",
             "The sum is rounded to 45 minutes and stops at 10 hours.",

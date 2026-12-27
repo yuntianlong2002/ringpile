@@ -236,7 +236,10 @@ fun Summary.stagedSleepDebt(): SleepDebtSummary? {
     // Personalized daily need — the mirror of oura-summary's `sleep_need_s` (typical
     // sleep over the last 90 days, IQR-filtered, clamped to 7–9 h, causal so a night
     // never sets its own need). Keep all three implementations in sync.
+    // One the wearer told goes before all that.
+    val told = sleepDebt?.takeIf { it.needTold }?.needH?.times(3600)
     fun needS(day: LocalDate): Double {
+        if (told != null) return told
         val vals = (1..90).mapNotNull { byDay[key(day, -it)] }.filter { it > 0 }.sorted()
         if (vals.size < 14) return defaultNeedS
         fun quantile(p: Double): Double {
@@ -299,6 +302,7 @@ fun Summary.stagedSleepDebt(): SleepDebtSummary? {
         recentShortfallMin = if (current.valid) rnd(current.recent / 60) else 0.0,
         valid = current.valid,
         needH = rnd(needS(anchorDate) / 36) / 100,
+        needTold = told != null,
         validDays = current.count,
         windowDays = 14,
         state = state,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.DistanceRecord
@@ -13,6 +14,7 @@ import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
+import androidx.health.connect.client.records.SkinTemperatureRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.metadata.Device
@@ -21,6 +23,8 @@ import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Length
 import androidx.health.connect.client.units.Percentage
+import androidx.health.connect.client.units.Temperature
+import androidx.health.connect.client.units.TemperatureDelta
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,8 +38,8 @@ import md.thomas.openoura.data.HealthEntry
 import md.thomas.openoura.data.HealthKind
 import md.thomas.openoura.data.HealthPlan
 import md.thomas.openoura.data.HealthSent
+import md.thomas.openoura.data.Signals
 import md.thomas.openoura.data.Summary
-import md.thomas.openoura.data.VitalKind
 import md.thomas.openoura.diag.Diagnostics.log
 import md.thomas.openoura.store.Prefs
 import md.thomas.openoura.store.ProfileStore
@@ -55,9 +59,8 @@ import kotlin.reflect.KClass
  * sends what is new or changed and not years of nights every time.
  */
 object HealthExport {
-    /** How far back the pulse goes at most, and how much of it is looked at again. Nights go back all the way. */
-    private const val FIRST_PULSE_S = 30L * 86_400
-    private const val AGAIN_PULSE_S = 2L * 86_400
+    /** How far back single readings go. All of it is looked at every time and only what is new is sent. Nights go back all the way. */
+    private const val READINGS_S = 30L * 86_400
 
     /** Health Connect takes 1000 records at once; an hour of pulse is a big one. */
     private const val AT_ONCE = 200
@@ -77,11 +80,12 @@ object HealthExport {
 
     private fun type(kind: HealthKind): KClass<out Record> = when (kind) {
         HealthKind.SLEEP -> SleepSessionRecord::class
-        HealthKind.HRV -> HeartRateVariabilityRmssdRecord::class
+        HealthKind.HRV, HealthKind.HRV_CURVE -> HeartRateVariabilityRmssdRecord::class
         HealthKind.RESTING_PULSE -> RestingHeartRateRecord::class
         HealthKind.PULSE -> HeartRateRecord::class
-        HealthKind.OXYGEN -> OxygenSaturationRecord::class
+        HealthKind.OXYGEN, HealthKind.OXYGEN_CURVE -> OxygenSaturationRecord::class
         HealthKind.BREATHING -> RespiratoryRateRecord::class
+        HealthKind.SKIN_TEMPERATURE -> SkinTemperatureRecord::class
         HealthKind.STEPS -> StepsRecord::class
         HealthKind.DISTANCE -> DistanceRecord::class
         HealthKind.CALORIES -> ActiveCaloriesBurnedRecord::class
@@ -89,8 +93,16 @@ object HealthExport {
 
     private fun permission(kind: HealthKind): String = HealthPermission.getWritePermission(type(kind))
 
+    /** What this phone's Health Connect has a place for. An older one knows no skin temperature. */
+    fun kinds(context: Context): Set<HealthKind> {
+        if (status(context) != Status.READY) return emptySet()
+        val warmth = HealthConnectClient.getOrCreate(context).features.getFeatureStatus(HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE) ==
+            HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+        return HealthKind.entries.filter { warmth || it != HealthKind.SKIN_TEMPERATURE }.toSet()
+    }
+
     /** The same ones as in the manifest. A permission that is not there too is refused without a word. */
-    val permissions: Set<String> = HealthKind.entries.map(::permission).toSet()
+    fun permissions(context: Context): Set<String> = kinds(context).map(::permission).toSet()
 
     fun status(context: Context): Status = when (HealthConnectClient.getSdkStatus(context)) {
         HealthConnectClient.SDK_AVAILABLE -> Status.READY
@@ -115,7 +127,7 @@ object HealthExport {
     suspend fun allowed(context: Context): Set<HealthKind> {
         if (status(context) != Status.READY) return emptySet()
         val granted = HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
-        return HealthKind.entries.filter { permission(it) in granted }.toSet()
+        return kinds(context).filter { permission(it) in granted }.toSet()
     }
 
     /** Health Connect's own page, where every kind can be turned on and off. */
@@ -135,11 +147,15 @@ object HealthExport {
     }
 
     /** Write what is new. Never throws: this must not break a sync or a screen. Answers what went wrong. */
-    suspend fun export(context: Context, summary: Summary): String? = one.withLock {
+    suspend fun export(
+        context: Context,
+        summary: Summary,
+        readings: (Double, Double) -> Signals = { from, to -> Core.signals(context, from, to) },
+    ): String? = one.withLock {
         withContext(Dispatchers.IO) {
             if (summary.error != null || !isEnabled(context) || status(context) != Status.READY) return@withContext null
             val problem = try {
-                write(context, summary)
+                write(context, summary, readings)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -153,21 +169,18 @@ object HealthExport {
         }
     }
 
-    private suspend fun write(context: Context, summary: Summary): String? {
+    private suspend fun write(context: Context, summary: Summary, readings: (Double, Double) -> Signals): String? {
         val may = allowed(context)
         if (may.isEmpty()) return "Health Connect no longer lets this app write anything."
         val client = HealthConnectClient.getOrCreate(context)
         val sent = LinkedHashMap(read(context))
         val now = System.currentTimeMillis() / 1000
 
-        val pulses = if (HealthKind.PULSE !in may) emptyList() else {
-            // From where it stopped, so nothing is missed after a week without a sync.
-            val last = sent.values.filter { it.kind == HealthKind.PULSE }.maxOfOrNull { it.to } ?: 0L
-            // From a whole hour on, or the first one would be replaced by the rest of itself.
-            val from = maxOf(last - AGAIN_PULSE_S, now - FIRST_PULSE_S) / 3600 * 3600
-            Core.signals(context, from.toDouble(), now.toDouble()).of(VitalKind.HEART_RATE)
-        }
-        val plan = HealthPlan.of(summary, pulses, ZoneLog.clock(context), now, ProfileStore.path(context).exists())
+        // From a whole hour on, or the first hour would be replaced by the rest of itself.
+        val since = (now - READINGS_S) / 3600 * 3600
+        val plan = HealthPlan.of(
+            summary, readings(since.toDouble(), now.toDouble()), since, ZoneLog.clock(context), now, ProfileStore.path(context).exists(),
+        )
 
         val gone = HealthPlan.gone(plan, sent).filterValues { it.kind in may }
         for ((kind, ids) in gone.entries.groupBy({ it.value.kind }, { it.key })) {
@@ -185,8 +198,8 @@ object HealthExport {
             // After every batch, so that one that is cut short goes on where it stopped.
             save(context, sent)
         }
-        // An hour of pulse that old is never looked at again.
-        sent.values.removeAll { it.kind == HealthKind.PULSE && it.to < now - 2 * FIRST_PULSE_S }
+        // A reading that old is never looked at again.
+        sent.values.removeAll { it.kind.isReadings && it.to < now - 2 * READINGS_S }
         save(context, sent)
         log("health", "wrote ${fresh.size} records, took back ${gone.size}")
         return null
@@ -205,14 +218,20 @@ object HealthExport {
                 startTime = from, startZoneOffset = offFrom, endTime = to, endZoneOffset = offTo, metadata = about,
                 stages = it.stages.map { s -> SleepSessionRecord.Stage(Instant.ofEpochSecond(s.from), Instant.ofEpochSecond(s.to), stage(s.code)) },
             )
-            HealthKind.HRV -> HeartRateVariabilityRmssdRecord(time = to, zoneOffset = offTo, heartRateVariabilityMillis = it.value, metadata = about)
+            HealthKind.HRV, HealthKind.HRV_CURVE -> HeartRateVariabilityRmssdRecord(time = to, zoneOffset = offTo, heartRateVariabilityMillis = it.value, metadata = about)
             HealthKind.RESTING_PULSE -> RestingHeartRateRecord(time = to, zoneOffset = offTo, beatsPerMinute = it.value.roundToLong(), metadata = about)
             HealthKind.PULSE -> HeartRateRecord(
                 startTime = from, startZoneOffset = offFrom, endTime = to, endZoneOffset = offTo, metadata = about,
                 samples = it.pulses.map { (at, bpm) -> HeartRateRecord.Sample(time = Instant.ofEpochSecond(at), beatsPerMinute = bpm.toLong()) },
             )
-            HealthKind.OXYGEN -> OxygenSaturationRecord(time = to, zoneOffset = offTo, percentage = Percentage(it.value), metadata = about)
+            HealthKind.OXYGEN, HealthKind.OXYGEN_CURVE -> OxygenSaturationRecord(time = to, zoneOffset = offTo, percentage = Percentage(it.value), metadata = about)
             HealthKind.BREATHING -> RespiratoryRateRecord(time = to, zoneOffset = offTo, rate = it.value, metadata = about)
+            HealthKind.SKIN_TEMPERATURE -> SkinTemperatureRecord(
+                startTime = from, startZoneOffset = offFrom, endTime = to, endZoneOffset = offTo, metadata = about,
+                deltas = it.warmth.map { (at, off) -> SkinTemperatureRecord.Delta(Instant.ofEpochSecond(at), TemperatureDelta.celsius(off)) },
+                baseline = Temperature.celsius(it.value),
+                measurementLocation = SkinTemperatureRecord.MEASUREMENT_LOCATION_FINGER,
+            )
             HealthKind.STEPS -> StepsRecord(
                 startTime = from, startZoneOffset = offFrom, endTime = to, endZoneOffset = offTo, count = it.value.roundToLong(), metadata = about,
             )

@@ -19,8 +19,13 @@ class HealthPlanTest {
 
     private fun plan(
         nights: List<NightRow> = listOf(night()), days: Map<String, DailyStat> = emptyMap(), pulses: List<Sample> = emptyList(),
+        hrv: List<Sample> = emptyList(), temp: List<Sample> = emptyList(), spo2: List<Sample> = emptyList(), since: Long = now / 3600 * 3600 - 30 * 86_400,
         clock: (Double) -> Double = pst, knownBody: Boolean = true,
-    ) = HealthPlan.of(Summary(nights = nights, activityDaily = days), pulses, clock, now, knownBody)
+    ) = HealthPlan.of(
+        Summary(nights = nights, activityDaily = days), Signals(raw(pulses), raw(hrv), raw(temp), raw(spo2)), since, clock, now, knownBody,
+    )
+
+    private fun raw(samples: List<Sample>) = samples.map { listOf(it.at, it.value) }
 
     private fun sent(plan: List<HealthEntry>) = plan.associate { it.id to HealthSent(it.kind, it.to, it.mark) }
 
@@ -141,5 +146,55 @@ class HealthPlanTest {
     @Test
     fun `a sleep the wearer told of is marked so`() {
         assertTrue(plan(listOf(night { copy(added = true) })).first { it.kind == HealthKind.SLEEP }.told)
+    }
+
+    @Test
+    fun `HRV and oxygen go there as one reading every five minutes`() {
+        val five = from / 300
+        val hrv = (0 until 12).map { Sample(five * 300 + it * 300.0 + 10, 40.0 + it) } + Sample(five * 300 + 20.0, 400.0)
+        val oxygen = listOf(95.0, 97.0, 96.0).mapIndexed { i, x -> Sample(five * 300 + i * 30.0, x) }
+        val got = plan(hrv = hrv, spo2 = oxygen).groupBy { it.kind }
+        val curve = got.getValue(HealthKind.HRV_CURVE)
+        assertEquals((0 until 12).map { 40.0 + it }, curve.map { it.value })
+        assertEquals("ringpile.hrvs.$five", curve.first().id)
+        assertTrue(curve.all { it.from == it.to && it.from < now })
+        assertEquals(listOf(96.0), got.getValue(HealthKind.OXYGEN_CURVE).map { it.value })
+        // The night's own number is still there beside them.
+        assertEquals(41.5, got.getValue(HealthKind.HRV).single().value, 0.0)
+    }
+
+    private fun warm(nights: List<NightRow>) = nights.flatMap { n ->
+        (n.startUnix!!.toLong() until n.endUnix!!.toLong() step 30).map { Sample(it.toDouble(), 34.0 + it / 300 % 2 * 0.2) }
+    }
+
+    @Test
+    fun `skin temperature is told against the nights before`() {
+        val nights = (8 downTo 0).map { ago -> night(from - ago * 86_400L, to - ago * 86_400L) { copy(skinTemp = if (ago == 0) 35.5 else 35.0) } }
+        val got = plan(nights, temp = warm(nights)).filter { it.kind == HealthKind.SKIN_TEMPERATURE }
+        assertEquals(9, got.size)
+        val last = got.last()
+        assertEquals("ringpile.warmth.${from / 60}", last.id)
+        assertTrue(last.warmth.all { (at, _) -> at >= last.from && at < last.to })
+        assertTrue(last.warmth.zipWithNext().all { (a, b) -> a.first < b.first })
+        // Half a degree over the usual, and the readings themselves can be had back from it.
+        assertEquals(0.5, last.warmth.map { it.second }.average(), 0.02)
+        assertEquals(34.1, last.warmth.map { it.second + last.value }.average(), 0.02)
+        // The first has nothing to be told against.
+        assertEquals(0.0, got.first().warmth.map { it.second }.average(), 0.02)
+        // What was written does not change when a new night comes.
+        val before = plan(nights.dropLast(1), temp = warm(nights.dropLast(1)))
+        assertEquals(emptyList<HealthEntry>(), HealthPlan.fresh(before, sent(plan(nights, temp = warm(nights)))))
+    }
+
+    @Test
+    fun `skin temperature stays while its night does`() {
+        val nights = listOf(night(from - 86_400, to - 86_400), night())
+        val before = sent(plan(nights, temp = warm(nights)))
+        // The readings got too old: the first night began before them, and is not written cut short.
+        val later = plan(nights, temp = warm(nights), since = from - 80_000)
+        assertEquals(1, later.count { it.kind == HealthKind.SKIN_TEMPERATURE })
+        assertEquals(emptyMap<String, HealthSent>(), HealthPlan.gone(later, before))
+        // The night itself was none: then it goes with it.
+        assertEquals(1, HealthPlan.gone(plan(nights.take(1), temp = warm(nights)), before).values.count { it.kind == HealthKind.SKIN_TEMPERATURE })
     }
 }

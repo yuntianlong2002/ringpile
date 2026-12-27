@@ -46,6 +46,13 @@ fn load(db: &Path, name: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// The sleep the wearer says they need, in seconds: `sleep_need.json`, `{"hours": 7}`. Without the
+/// file it is worked out. What nobody can mean is as good as nothing.
+pub fn read_sleep_need(db: &Path) -> Option<i32> {
+    let hours = load(db, "sleep_need.json")["hours"].as_f64()?;
+    (4.0..=12.0).contains(&hours).then(|| (hours * 3600.0).round() as i32)
+}
+
 fn stretch(v: &Value) -> Option<(f64, f64)> {
     let (a, b) = (v["from_unix"].as_f64()?, v["to_unix"].as_f64()?);
     (b > a && b - a <= 86_400.0).then_some((a, b))
@@ -233,6 +240,19 @@ mod tests {
         assert_eq!(nap.of(14.0 * H, 31.0 * H), None);
         let backwards = one(Times { found: (23.0 * H, 24.0 * H), start: Some(23.9 * H), end: None });
         assert_eq!(backwards.of(23.0 * H, 24.0 * H), None);
+    }
+
+    #[test]
+    fn a_sleep_need_is_read_only_when_it_makes_sense() {
+        let dir = std::env::temp_dir().join(format!("oura-need-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("oura.db");
+        assert_eq!(read_sleep_need(&db), None);
+        for (text, need) in [(r#"{"hours":7.0}"#, Some(25200)), (r#"{"hours":7.25}"#, Some(26100)), (r#"{"hours":70}"#, None), ("{}", None), ("no", None)] {
+            std::fs::write(dir.join("sleep_need.json"), text).unwrap();
+            assert_eq!(read_sleep_need(&db), need, "{text}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

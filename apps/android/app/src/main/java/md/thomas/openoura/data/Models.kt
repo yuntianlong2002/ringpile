@@ -220,6 +220,9 @@ data class Cardio(
 data class Fitness(val vo2max: Double? = null)
 
 @Serializable
+data class SleepNeed(val hours: Double? = null)
+
+@Serializable
 data class SleepDebtDay(
     val date: String,
     @SerialName("total_sleep_min") val totalSleepMin: Double? = null,
@@ -235,6 +238,8 @@ data class SleepDebtSummary(
     @SerialName("recent_shortfall_min") val recentShortfallMin: Double = 0.0,
     val valid: Boolean = false,
     @SerialName("need_h") val needH: Double = 8.0,
+    /** The wearer said so; it was not worked out. */
+    @SerialName("need_told") val needTold: Boolean = false,
     @SerialName("valid_days") val validDays: Int = 0,
     @SerialName("window_days") val windowDays: Int = 14,
     val state: String = "none",

@@ -429,7 +429,12 @@ const SLEEP_NEED_ROUND_S: f64 = 900.0;
 /// or extra-long nights are filtered out"), and the result is clamped to the
 /// 7–9 h band the app itself cites so chronic under-sleep can't ratify itself
 /// as a low need. Falls back to 8 h until 14 valid days exist.
-fn sleep_need_s(asleep_by_day: &std::collections::BTreeMap<i64, i32>, day: i64) -> i32 {
+///
+/// A need the wearer [`corrections::read_sleep_need`] `told` goes before all of that, for every day.
+fn sleep_need_s(asleep_by_day: &std::collections::BTreeMap<i64, i32>, day: i64, told: Option<i32>) -> i32 {
+    if let Some(told) = told {
+        return told;
+    }
     let mut vals: Vec<f64> = asleep_by_day
         .range(day - SLEEP_NEED_WINDOW_DAYS..day)
         .map(|(_, &s)| s as f64)
@@ -460,22 +465,22 @@ fn sleep_need_s(asleep_by_day: &std::collections::BTreeMap<i64, i32>, day: i64) 
 /// a main sleep and a nap ending on the same day both contribute to that day's total.
 /// Build the complete 14-day series here so every client renders the same result.
 /// The sleep owed on one day, over the same two weeks as [`sleep_debt_summary`].
-fn sleep_debt_on(asleep_by_day: &std::collections::BTreeMap<i64, i32>, day: i64) -> Option<f64> {
+fn sleep_debt_on(asleep_by_day: &std::collections::BTreeMap<i64, i32>, day: i64, told: Option<i32>) -> Option<f64> {
     use oura_analysis::ported::sleep_debt::{sleep_debt, SleepDebtConfig};
     let days = (day - (SLEEP_DEBT_DAYS - 1)..=day).rev();
     let actual: Vec<i32> = days.clone().map(|d| asleep_by_day.get(&d).copied().unwrap_or(0)).collect();
-    let need: Vec<i32> = days.map(|d| sleep_need_s(asleep_by_day, d)).collect();
+    let need: Vec<i32> = days.map(|d| sleep_need_s(asleep_by_day, d, told)).collect();
     let debt = sleep_debt(&actual, &need, &SleepDebtConfig::default());
     debt.valid.then(|| (debt.debt_s as f64 / 60.0).round())
 }
 
-fn sleep_debt_summary(asleep_by_day: &std::collections::BTreeMap<i64, i32>) -> Value {
+fn sleep_debt_summary(asleep_by_day: &std::collections::BTreeMap<i64, i32>, told: Option<i32>) -> Value {
     use oura_analysis::ported::sleep_debt::{sleep_debt, SleepDebtConfig};
 
     let Some(&anchor) = asleep_by_day.keys().next_back() else {
         return json!({
             "debt_min": 0, "recent_shortfall_min": 0, "valid": false,
-            "need_h": SLEEP_NEED_DEFAULT_H, "valid_days": 0, "window_days": SLEEP_DEBT_DAYS,
+            "need_h": told.map_or(SLEEP_NEED_DEFAULT_H, |s| s as f64 / 3600.0), "need_told": told.is_some(), "valid_days": 0, "window_days": SLEEP_DEBT_DAYS,
             "state": "none", "days": [],
         });
     };
@@ -490,7 +495,7 @@ fn sleep_debt_summary(asleep_by_day: &std::collections::BTreeMap<i64, i32>) -> V
             .clone()
             .map(|d| asleep_by_day.get(&d).copied().unwrap_or(0))
             .collect();
-        let need = range.map(|d| sleep_need_s(asleep_by_day, d)).collect();
+        let need = range.map(|d| sleep_need_s(asleep_by_day, d, told)).collect();
         (actual, need)
     };
 
@@ -498,7 +503,7 @@ fn sleep_debt_summary(asleep_by_day: &std::collections::BTreeMap<i64, i32>) -> V
         let (actual, need) = window(day);
         let debt = sleep_debt(&actual, &need, &SleepDebtConfig::default());
         let total = asleep_by_day.get(&day).copied();
-        let need_s = sleep_need_s(asleep_by_day, day);
+        let need_s = sleep_need_s(asleep_by_day, day, told);
         let valid_days = actual.iter().filter(|&&s| s > 0).count();
         let (y, m, d) = civil(day);
         days.push(json!({
@@ -534,7 +539,8 @@ fn sleep_debt_summary(asleep_by_day: &std::collections::BTreeMap<i64, i32>) -> V
         "debt_min": debt_min,
         "recent_shortfall_min": recent_shortfall_min,
         "valid": debt.valid,
-        "need_h": (sleep_need_s(asleep_by_day, anchor) as f64 / 3600.0 * 100.0).round() / 100.0,
+        "need_h": (sleep_need_s(asleep_by_day, anchor, told) as f64 / 3600.0 * 100.0).round() / 100.0,
+        "need_told": told.is_some(),
         "valid_days": valid_days,
         "window_days": SLEEP_DEBT_DAYS,
         "state": state,
@@ -2910,7 +2916,8 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     nights_json.reverse();
 
     asleep_by_day.retain(|day, _| !incomplete_sleep_days.contains(day));
-    let sleep_debt = sleep_debt_summary(&asleep_by_day);
+    let told_need = corrections::read_sleep_need(db);
+    let sleep_debt = sleep_debt_summary(&asleep_by_day, told_need);
 
     // Symptom signs for the most recent night, judged against the nights before it.
     // `nights` is oldest-first, so the last entry is tonight and everything before it
@@ -3062,8 +3069,8 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         .into_values()
         .map(|m| readiness::Morning {
             asleep_min: asleep_by_day.get(&m.day).map(|&s| s as f64 / 60.0),
-            need_min: sleep_need_s(&asleep_by_day, m.day) as f64 / 60.0,
-            debt_min: sleep_debt_on(&asleep_by_day, m.day),
+            need_min: sleep_need_s(&asleep_by_day, m.day, told_need) as f64 / 60.0,
+            debt_min: sleep_debt_on(&asleep_by_day, m.day, told_need),
             active_min: effort.get(&ymd(m.day - 1)).map(|e| e.0 as f64),
             ..m
         })
@@ -3765,7 +3772,7 @@ mod tests {
         }
         // A one-hour nap belongs to the latest calendar day, making its total 8 h.
         *sleep.entry(104).or_default() += 3600;
-        let value = sleep_debt_summary(&sleep);
+        let value = sleep_debt_summary(&sleep, None);
         assert_eq!(value["valid"], true);
         assert_eq!(value["valid_days"], 5);
         assert_eq!(value["days"].as_array().unwrap().len(), 14);
@@ -3779,11 +3786,11 @@ mod tests {
         for day in 100..113 {
             sleep.insert(day, 27000); // 7.5 h × 13 days — one short of the minimum
         }
-        assert_eq!(sleep_need_s(&sleep, 113), 28800); // still the 8 h default
+        assert_eq!(sleep_need_s(&sleep, 113, None), 28800); // still the 8 h default
         sleep.insert(113, 27000); // 14th valid day
-        assert_eq!(sleep_need_s(&sleep, 114), 27000); // typical sleep becomes the need
+        assert_eq!(sleep_need_s(&sleep, 114, None), 27000); // typical sleep becomes the need
                                                       // causal: a day's own sleep is not part of its need window
-        assert_eq!(sleep_need_s(&sleep, 113), 28800);
+        assert_eq!(sleep_need_s(&sleep, 113, None), 28800);
     }
 
     #[test]
@@ -3794,11 +3801,30 @@ mod tests {
         }
         sleep.insert(120, 2 * 3600); // an unusually short night
         sleep.insert(121, 13 * 3600); // and an unusually long one
-        assert_eq!(sleep_need_s(&sleep, 122), 27000); // both filtered out
+        assert_eq!(sleep_need_s(&sleep, 122, None), 27000); // both filtered out
 
         let short: std::collections::BTreeMap<i64, i32> =
             (100..120).map(|d| (d, 5 * 3600)).collect(); // chronic 5 h sleeper
-        assert_eq!(sleep_need_s(&short, 120), 7 * 3600); // clamped to the 7 h floor
+        assert_eq!(sleep_need_s(&short, 120, None), 7 * 3600); // clamped to the 7 h floor
+    }
+
+    #[test]
+    fn a_told_sleep_need_goes_before_the_default_and_the_average() {
+        let told = Some(7 * 3600);
+        // A week of 7 h nights: an hour short each against the default, and nothing against 7 h.
+        let week: std::collections::BTreeMap<i64, i32> = (100..107).map(|d| (d, 7 * 3600)).collect();
+        let by_default = sleep_debt_summary(&week, None);
+        assert_eq!((&by_default["need_h"], &by_default["need_told"]), (&json!(8.0), &json!(false)));
+        assert!(by_default["debt_min"].as_f64().unwrap() > 0.0);
+        let value = sleep_debt_summary(&week, told);
+        assert_eq!((&value["need_h"], &value["need_told"]), (&json!(7.0), &json!(true)));
+        assert_eq!(value["debt_min"], 0.0);
+        assert!(value["days"].as_array().unwrap().iter().all(|d| d["sleep_need_min"] == 420.0));
+        assert_eq!(sleep_debt_on(&week, 106, told), Some(0.0));
+        // Also with enough nights for an average of one's own.
+        let long: std::collections::BTreeMap<i64, i32> = (100..120).map(|d| (d, 8 * 3600)).collect();
+        assert_eq!((sleep_need_s(&long, 120, None), sleep_need_s(&long, 120, told)), (28800, 25200));
+        assert_eq!(sleep_debt_summary(&Default::default(), told)["need_h"], 7.0);
     }
 
     #[test]
@@ -3809,7 +3835,7 @@ mod tests {
             (102, 8 * 3600),
             (103, 8 * 3600),
         ]);
-        let value = sleep_debt_summary(&sleep);
+        let value = sleep_debt_summary(&sleep, None);
         assert_eq!(value["valid"], false);
         assert_eq!(value["valid_days"], 4);
     }

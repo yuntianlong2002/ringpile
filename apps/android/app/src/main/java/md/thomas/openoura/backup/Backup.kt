@@ -21,6 +21,7 @@ import md.thomas.openoura.ble.OwnRing
 import md.thomas.openoura.store.Crypto
 import md.thomas.openoura.store.BreathStore
 import md.thomas.openoura.store.MoveStore
+import md.thomas.openoura.store.SleepNeedStore
 import md.thomas.openoura.store.SleepStore
 import md.thomas.openoura.store.DB
 import md.thomas.openoura.store.Prefs
@@ -58,7 +59,7 @@ object Backup {
     private const val EVERY_MS = 20L * 3_600_000
 
     private const val ABOUT = "about.json"
-    private val SIDECARS = listOf(BreathStore.FILE, MoveStore.FILE, SleepStore.FILE, "profile.json", "feature_modes.json", "bedtime_overrides.json")
+    private val SIDECARS = listOf(BreathStore.FILE, MoveStore.FILE, SleepStore.FILE, SleepNeedStore.FILE, "profile.json", "feature_modes.json", "bedtime_overrides.json")
 
     const val MIME = "application/zip"
     fun fileName(context: Context) = context.getString(R.string.backup_name) + ".zip"

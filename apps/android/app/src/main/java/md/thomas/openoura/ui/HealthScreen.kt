@@ -32,18 +32,19 @@ import md.thomas.openoura.health.HealthExport
 
 private fun said(kind: HealthKind): String = when (kind) {
     HealthKind.SLEEP -> "sleep and its stages"
-    HealthKind.HRV -> "HRV"
+    HealthKind.HRV, HealthKind.HRV_CURVE -> "HRV"
     HealthKind.RESTING_PULSE -> "resting heart rate"
     HealthKind.PULSE -> "heart rate"
-    HealthKind.OXYGEN -> "blood oxygen"
+    HealthKind.OXYGEN, HealthKind.OXYGEN_CURVE -> "blood oxygen"
     HealthKind.BREATHING -> "breathing rate"
+    HealthKind.SKIN_TEMPERATURE -> "skin temperature"
     HealthKind.STEPS -> "steps"
     HealthKind.DISTANCE -> "distance"
     HealthKind.CALORIES -> "active calories"
 }
 
 internal fun saidKinds(kinds: Collection<HealthKind>): String {
-    val all = kinds.sorted().map(::said)
+    val all = kinds.sorted().map(::said).distinct()
     return if (all.size < 2) all.joinToString() else all.dropLast(1).joinToString(", ") + " and " + all.last()
 }
 
@@ -94,7 +95,7 @@ fun HealthScreen(s: Summary?) {
     }
 
     val ask = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
-        if (granted.any { it in HealthExport.permissions }) {
+        if (granted.any { it in HealthExport.permissions(context) }) {
             HealthExport.setEnabled(context, true)
             state = HealthExport.state(context)
             write()
@@ -133,7 +134,7 @@ fun HealthScreen(s: Summary?) {
                             HealthExport.setEnabled(context, false)
                             state = HealthExport.state(context)
                             note = "Off. What is there already stays there."
-                        } else if (allowed.isEmpty()) ask.launch(HealthExport.permissions)
+                        } else if (allowed.isEmpty()) ask.launch(HealthExport.permissions(context))
                         else {
                             HealthExport.setEnabled(context, true)
                             state = HealthExport.state(context)
@@ -144,11 +145,11 @@ fun HealthScreen(s: Summary?) {
                     if (state.on && working == null) {
                         state.problem?.takeIf { note == null }?.let { Said("The last time did not work: $it", strong = true) }
                         state.lastAtMs?.let { Said("Last written ${fmtAgo(System.currentTimeMillis() - it)}.") }
-                        val missing = HealthKind.entries - allowed
+                        val missing = HealthExport.kinds(context) - allowed
                         if (allowed.isNotEmpty()) Said("Allowed: ${saidKinds(allowed)}.")
                         if (missing.isNotEmpty()) {
                             Said("Not allowed, so not written: ${saidKinds(missing)}.")
-                            ActionRow("Allow more") { ask.launch(HealthExport.permissions) }
+                            ActionRow("Allow more") { ask.launch(HealthExport.permissions(context)) }
                         }
                         ActionRow("Write now") { write() }
                     }
@@ -170,7 +171,11 @@ fun HealthScreen(s: Summary?) {
             }
 
             Rule("what goes there")
-            Said("All your nights with their stages, HRV, resting heart rate, blood oxygen and breathing rate; steps, distance and active calories for each day; and your heart rate, one value a minute, from 30 days back.")
+            Said("All your nights with their stages, and what each came to: HRV, resting heart rate, blood oxygen and breathing rate. Steps, distance and active calories for each day.")
+            Said("From 30 days back, the readings themselves: heart rate once a minute, and HRV, blood oxygen and skin temperature every five minutes of the night. Older ones that are there already stay.")
+            if (status == HealthExport.Status.READY && HealthKind.SKIN_TEMPERATURE !in HealthExport.kinds(context))
+                Said("This phone's Health Connect has no place for skin temperature yet. An update of Android may bring it.")
+            else Said("Skin temperature is written as how far it was from your usual, once there are five nights to know that from.")
             Said("Steps, distance and calories are estimates, and so are sleep stages the ring did not send. Calories are only written once your weight is filled in. If your phone counts steps too, choose in Health Connect which of the two comes first.")
             Said("This app only writes there. It reads nothing from Health Connect, and it has no access to the internet. Which apps may read the data is up to you, in Health Connect.")
         }
