@@ -657,6 +657,49 @@ const BATTERY_HISTORY_DAYS: i64 = 14;
 /// spell 2.5 h after waking (resting SpO2/temperature packets) must not join the night.
 const MAX_SLEEP_SUPPORT_GAP_DS: i64 = 30 * 60 * 10;
 
+/// Seconds of movement in one of the ring's half minutes from which the sleep stages call it awake.
+const MOVED_S: f64 = 8.0;
+/// Movement is looked at in steps this long: somebody who is up moves in nearly every one.
+const MOVING_STEP_DS: i64 = 2 * 60 * 10;
+/// The share of steps with movement in them above which it is being up and not a restless sleep.
+const UP_SHARE: f64 = 0.5;
+/// Shorter than this it may be turning over once more.
+const LEAST_UP_DS: i64 = 15 * 60 * 10;
+
+/// When the wearer got up, if `bed` runs on after that. The ring goes on measuring as in sleep, and
+/// often calls it sleep, while somebody sits at breakfast; but the hand moves. So the night ends
+/// where the movement begins that lasts to its end. Movement with a longer sleep after it was only
+/// a time awake, and without any readings of movement nothing is said. `motion` is sorted by time.
+fn got_up(bed: &BedPeriod, motion: &[(i64, i64, f64)], unix_s_at: impl Fn(i64, i64) -> f64 + Copy) -> Option<i64> {
+    if bed.staged {
+        return None;
+    }
+    let from = (bed.start_ds + MIN_LONG_SLEEP_DS).max(bed.end_ds - MAX_SLEEP_SIGNAL_EXTENSION_DS);
+    if bed.end_ds - from < LEAST_UP_DS {
+        return None;
+    }
+    // The first movement in each step.
+    let mut moved: Vec<Option<i64>> = vec![None; ((bed.end_ds - from + MOVING_STEP_DS - 1) / MOVING_STEP_DS) as usize];
+    for &(ds, cu, seconds) in &motion[motion.partition_point(|m| m.0 < from)..] {
+        if ds >= bed.end_ds {
+            break;
+        }
+        let same_epoch = (unix_s_at(ds, cu) - unix_s_at(ds, bed.captured_unix)).abs() <= EPOCH_ALIGNMENT_SLACK_S;
+        if seconds >= MOVED_S && same_epoch {
+            moved[((ds - from) / MOVING_STEP_DS) as usize].get_or_insert(ds);
+        }
+    }
+    // From the end back: where there is most movement beyond what a restless sleep has.
+    let (mut sum, mut best) = (0.0, (0.0, None));
+    for step in moved.iter().rev() {
+        sum += if step.is_some() { 1.0 - UP_SHARE } else { -UP_SHARE };
+        if sum > best.0 {
+            best = (sum, *step);
+        }
+    }
+    best.1.filter(|up| bed.end_ds - up >= LEAST_UP_DS)
+}
+
 /// Return the end of a continuous sequence of pulse-measurement bursts after the
 /// explicit sleep sensors stop. Ring 5 may briefly leave sleep mode after an awakening
 /// while still recording good PPG/IBI every ~10 minutes. A lone daytime HR sample is
@@ -2202,6 +2245,7 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
     // (ds, sleep_state) straight from the ring: its own asleep/awake call per window.
     let mut ring_sleep_state: Vec<(i64, i64)> = Vec::new();
     let mut pulse_support: Vec<(i64, i64, usize)> = Vec::new();
+    let mut motion: Vec<(i64, i64, f64)> = Vec::new(); // (ds, captured, seconds moved)
     let mut latest_hr: Option<(f64, f64)> = None; // (wall-clock unix, bpm)
     let mut readings = energy::Readings::default();
     let mut present_recent = std::collections::HashSet::new();
@@ -2276,6 +2320,13 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         ) {
             sleep_support.push((*ds, *cu));
         }
+        if n == "motion_event" {
+            if let Ok(v) = serde_json::from_str::<Value>(jstr) {
+                if let Some(seconds) = v["motion_seconds"].as_f64() {
+                    motion.push((*ds, *cu, seconds));
+                }
+            }
+        }
         if n == "sleep_period_information_2" {
             if let Ok(v) = serde_json::from_str::<Value>(jstr) {
                 if let Some(state) = v["sleep_state"].as_i64() {
@@ -2319,13 +2370,19 @@ pub fn build_summary_in(db: &Path, zone: &Zone, runner: &dyn ModelRunner) -> Res
         &ring_sleep_state,
         unix_s_at,
     ));
-    let beds = normalize_bed_periods(
+    let mut beds = normalize_bed_periods(
         raw_beds,
         &sleep_support,
         &pulse_support,
         &ring_sleep_state,
         unix_s_at,
     );
+    motion.sort_by_key(|m| m.0);
+    for bed in &mut beds {
+        if let Some(up) = got_up(bed, &motion, unix_s_at) {
+            bed.end_ds = up;
+        }
+    }
     // A night whose boot clock is untrustworthy cannot be placed on the calendar.
     // Record the specific clock reason (`missing_anchor`, `accelerated_counter`, or
     // `ambiguous_reboot_stall`) and whether a future sync can recover it.
@@ -3849,6 +3906,43 @@ mod tests {
     }
 
     #[test]
+    fn a_night_ends_when_the_wearer_gets_up() {
+        let minute = 60 * 10;
+        let at = |h: i64, m: i64| (h * 60 + m) * minute;
+        let clock = |ds: i64, _: i64| ds as f64 / 10.0;
+        // Half minutes from 21:29 on: turning over every twelve minutes, and moving in `awake`.
+        let moving = |awake: &[(i64, i64)], to: i64| -> Vec<(i64, i64, f64)> {
+            (at(21, 29)..to)
+                .step_by(300)
+                .enumerate()
+                .map(|(i, ds)| {
+                    let up = awake.iter().any(|&(a, b)| (a..b).contains(&ds));
+                    (ds, 1, if if up { i % 3 == 0 } else { i % 24 == 0 } { 14.0 } else { 1.0 })
+                })
+                .collect()
+        };
+        let near = |got: Option<i64>, want: i64| got.is_some_and(|g| (g - want).abs() <= 3 * minute);
+        // As it happened: up shortly after eight, and the ring called it sleep until 9:28, with some
+        // quiet minutes in between. The times awake in the night change nothing.
+        let night = bed(at(21, 29), at(33, 28));
+        let wakes = [(at(21, 58), at(22, 45)), (at(26, 5), at(26, 55))];
+        let up = [&wakes[..], &[(at(32, 9), at(32, 31)), (at(32, 36), at(33, 0)), (at(33, 3), at(33, 28))]].concat();
+        assert!(near(got_up(&night, &moving(&up, night.end_ds), clock), at(32, 9)));
+        // Looked at sooner or later it is the same.
+        assert!(near(got_up(&bed(at(21, 29), at(32, 36)), &moving(&up, at(32, 36)), clock), at(32, 9)));
+        // Slept to the end; up with a child at five and back to sleep; and a last turning over.
+        for awake in [vec![], vec![(at(29, 0), at(29, 45))], vec![(at(33, 18), at(33, 28))]] {
+            assert_eq!(got_up(&night, &moving(&[&wakes[..], &awake].concat(), night.end_ds), clock), None);
+        }
+        // No readings, readings from before the ring started anew, and what the ring staged itself.
+        assert_eq!(got_up(&night, &[], clock), None);
+        let motion = moving(&up, night.end_ds);
+        let before: Vec<_> = motion.iter().map(|&(ds, _, moved)| (ds, 2, moved)).collect();
+        assert_eq!(got_up(&night, &before, |ds, cu| ds as f64 / 10.0 + cu as f64 * 9e5), None);
+        assert_eq!(got_up(&BedPeriod { staged: true, ..night }, &motion, clock), None);
+    }
+
+    #[test]
     fn a_night_marked_in_part_is_not_a_sleep_of_its_own() {
         // As it happened: the ring marked 21:29 to 02:09, and slept through it was from 22:38 to
         // 08:36. They share three and a half hours, and nobody sleeps twice at once.
@@ -4422,6 +4516,42 @@ mod tests {
         assert!(stages.contains(&1));
         assert!(stages.contains(&2));
         assert!(stages.contains(&4));
+    }
+
+    #[test]
+    fn getting_up_ends_the_night_in_the_summary_and_the_wearer_can_say_otherwise() {
+        let dir = std::env::temp_dir().join(format!("oura-got-up-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("oura.db");
+        let _ = std::fs::remove_file(&db);
+        drop(Store::open(&db).unwrap());
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let add = |tag: i64, name: &str, ds: i64, json: String| {
+            conn.execute(
+                "INSERT INTO events (serial, tag, name, ring_timestamp, body, decoded_json, captured_unix) VALUES ('S1', ?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![tag, name, ds, ds.to_le_bytes().to_vec(), json, 1_780_060_000i64],
+            )
+            .unwrap();
+        };
+        add(66, "time_sync", 1000, "{\"unix_time\":1780000000}".into());
+        // Ten hours by the ring's own word, and moving for the last hour and a quarter of them.
+        let (start, up, end) = (10_000i64, 325_000i64, 370_000i64);
+        add(118, "bedtime_period", end, format!("{{\"bedtime_start_ds\":{start},\"bedtime_end_ds\":{end}}}"));
+        for ds in (start..end).step_by(300) {
+            add(71, "motion_event", ds, json!({ "motion_seconds": if ds >= up { 12 } else { 0 } }).to_string());
+        }
+        drop(conn);
+        let night = || build_summary(&db, 0.0, &NoModelRunner).unwrap()["nights"][0].clone();
+        let found = night();
+        let ended = found["end_ds"].as_i64().unwrap();
+        assert!((ended - up).abs() <= 600, "{ended}");
+        assert_eq!((found["start_ds"].as_i64(), found["raw_end_ds"].as_i64()), (Some(start), Some(end)));
+        // It lay awake until later than that.
+        let (from, to) = (found["start_unix"].as_i64().unwrap(), found["end_unix"].as_i64().unwrap());
+        let said = json!({ "times": [{ "from_unix": from, "to_unix": to, "end_unix": to + 1800 }] });
+        std::fs::write(dir.join("sleep_labels.json"), said.to_string()).unwrap();
+        assert_eq!(night()["end_ds"].as_i64(), Some(ended + 18_000));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
