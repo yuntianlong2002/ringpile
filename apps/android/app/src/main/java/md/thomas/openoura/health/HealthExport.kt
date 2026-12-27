@@ -189,7 +189,7 @@ object HealthExport {
             HealthPlan.of(summary, readings(since.toDouble(), now.toDouble()), since, clock, now, ProfileStore.path(context).exists(), upTo),
             sent,
         )
-        val held = summary.nights.filter { HealthPlan.mayGoOn(it, clock, upTo) }
+        val held = HealthPlan.apart(summary.nights).filter { HealthPlan.mayGoOn(it, clock, upTo) }
         prefs.edit().putBoolean(HOLDING, held.isNotEmpty()).apply()
         // Only a look at the ring tells whether it is over; the next regular one may be hours away.
         held.mapNotNull { it.endUnix }.maxOrNull()?.let { SyncScheduler.syncAfterSleep(context, endedAt = it.toLong(), now = now) }

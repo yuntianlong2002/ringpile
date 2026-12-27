@@ -77,13 +77,27 @@ object HealthPlan {
     fun of(
         s: Summary, readings: Signals, since: Long, clock: (Double) -> Double, now: Long, knownBody: Boolean, upTo: Long = now,
     ): List<HealthEntry> {
-        val nights = s.nights.filterNot { mayGoOn(it, clock, upTo) }
+        val nights = apart(s.nights).filterNot { mayGoOn(it, clock, upTo) }
         return nights.flatMap { night(it, clock, now) } +
             warmth(nights, samples(readings.temp, 25.0..42.0, now), since, clock, now) +
             s.activityDaily.entries.sortedBy { it.key }.flatMap { (day, stat) -> day(day, stat, clock, now, knownBody) } +
             pulse(samples(readings.hr, 25.0..250.0, now), clock) +
             curve(HealthKind.HRV_CURVE, "hrvs", samples(readings.hrv, 1.0..200.0, now), clock) +
             curve(HealthKind.OXYGEN_CURVE, "spo2s", samples(readings.spo2, 50.0..100.0, now), clock)
+    }
+
+    /**
+     * Nobody sleeps twice at once. The core makes one night of what overlaps, except where the ring's
+     * clock started anew in between; then the longer one stands for one that lies mostly in it.
+     */
+    fun apart(nights: List<NightRow>): List<NightRow> {
+        fun NightRow.span() = (startUnix?.takeIf { it.isFinite() } ?: 0.0) to (endUnix?.takeIf { it.isFinite() } ?: 0.0)
+        val kept = ArrayList<NightRow>()
+        for (night in nights.sortedByDescending { it.span().let { (from, to) -> to - from } }) {
+            val (from, to) = night.span()
+            if (kept.none { minOf(it.span().second, to) - maxOf(it.span().first, from) > (to - from) / 2 }) kept += night
+        }
+        return nights.filter { n -> kept.any { it === n } }
     }
 
     /**

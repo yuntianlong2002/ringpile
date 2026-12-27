@@ -184,6 +184,7 @@ The fork changes the Android app and the shared core, not the other two clients.
   are blood oxygen, breathing rate and skin temperature, and HRV and oxygen as five-minute readings of the last 30 days
   besides the one number a night; workouts are not written.
 - **The sleep score** is not shown on Android in this fork; the core still works it out.
+- **What of a night goes to Health Connect** (Android only, `data/HealthPlan.kt`): one that has been over for half an hour, or three hours at night; under the name it was first sent by; and one record where two sleeps overlap. The core (all clients) makes one night of sleeps that overlap, by however much.
 - **A sleep need of one's own** (`sleep_need.json`, `{"hours": 7}`, beside the DB) goes before the worked-out one in
   `oura-summary` for sleep debt and readiness. Only Android has a control for it (`SleepDebtScreen`). iOS's recomputed
   sleep debt does not know it, and the web dashboard's cache does not notice the file changing.

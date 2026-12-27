@@ -1624,8 +1624,6 @@ fn normalize_bed_periods(
             if same_epoch
                 && raw_gap_ds <= MAX_BED_BREAK_DS
                 && wall_gap_s <= MAX_BED_BREAK_DS as f64 / 10.0
-                && raw_gap_ds >= -MAX_SLEEP_SIGNAL_EXTENSION_DS
-                && wall_gap_s >= -(MAX_SLEEP_SIGNAL_EXTENSION_DS as f64 / 10.0)
                 && !awake_throughout(previous.end_ds, period.start_ds)
             {
                 previous.end_ds = previous.end_ds.max(period.end_ds);
@@ -3848,6 +3846,28 @@ mod tests {
         ];
         let got = normalize_bed_periods(periods, &[], &[], &[], |ds, _| ds as f64 / 10.0);
         assert_eq!(got, vec![bed(0, 7 * 3600 * 10)]);
+    }
+
+    #[test]
+    fn a_night_marked_in_part_is_not_a_sleep_of_its_own() {
+        // As it happened: the ring marked 21:29 to 02:09, and slept through it was from 22:38 to
+        // 08:36. They share three and a half hours, and nobody sleeps twice at once.
+        let minute = 60 * 10;
+        let at = |h: i64, m: i64| (h * 60 + m) * minute;
+        let clock = |ds: i64, _: i64| ds as f64 / 10.0;
+        let marked = vec![bed(at(21, 29), at(26, 9))];
+        let support: Vec<(i64, i64)> = (at(21, 29)..=at(32, 36)).step_by(minute as usize).map(|ds| (ds, 1)).collect();
+        let state: Vec<(i64, i64)> = support.iter().map(|&(ds, _)| (ds, (ds >= at(22, 38)) as i64)).collect();
+        let mut beds = marked.clone();
+        beds.extend(beds_from_sleep_signal(&marked, &[], &support, &state, clock));
+        assert_eq!(beds.len(), 2);
+        let got = normalize_bed_periods(beds, &support, &[], &state, clock);
+        assert_eq!(got.iter().map(|b| (b.start_ds, b.end_ds)).collect::<Vec<_>>(), vec![(at(21, 29), at(32, 36))]);
+
+        // One that lies wholly in another goes into it too, and a nap in the afternoon does not.
+        let beds = vec![bed(0, 9 * 60 * minute), bed(60 * minute, 5 * 60 * minute), bed(15 * 60 * minute, 16 * 60 * minute)];
+        let got = normalize_bed_periods(beds.clone(), &[], &[], &[], clock);
+        assert_eq!(got, vec![beds[0], beds[2]]);
     }
 
     #[test]

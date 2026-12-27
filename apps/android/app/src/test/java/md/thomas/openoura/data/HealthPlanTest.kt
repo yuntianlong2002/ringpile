@@ -241,6 +241,30 @@ class HealthPlanTest {
     }
 
     @Test
+    fun `two sleeps at once are one`() {
+        // Both were there: 21:29 to 02:09 and 22:38 to 08:36.
+        val part = night(from - 5000, from + 11_000)
+        val nap = night(to - 86_400 + 20_000, to - 86_400 + 23_600)
+        val before = sent(plan(listOf(nap, part)) + plan(listOf(night())))
+        val now = plan(listOf(nap, part, night()))
+        assertEquals(listOf(nap.startUnix!!.toLong(), from), now.filter { it.kind == HealthKind.SLEEP }.map { it.from }.sorted())
+        assertEquals(5, HealthPlan.gone(now, before).size)
+        // Nor does the part of it go there while the whole still waits.
+        assertEquals(5, plan(listOf(nap, part, night()), upTo = to + 60).size)
+        // Two that only touch are two.
+        assertEquals(10, plan(listOf(night(from, from + 9000), night(from + 8900, to))).size)
+    }
+
+    @Test
+    fun `one night made of two takes the place of both`() {
+        val part = night(from - 5000, from + 11_000)
+        val before = sent(plan(listOf(part)) + plan(listOf(night())))
+        val whole = HealthPlan.keepNames(plan(listOf(night(from - 5000, to + 1600))), before)
+        assertEquals(plan(listOf(part)).map { it.id }.toSet(), whole.map { it.id }.toSet())
+        assertEquals(plan(listOf(night())).map { it.id }.toSet(), HealthPlan.gone(whole, before).keys)
+    }
+
+    @Test
     fun `a sleep apart from it gets a name of its own`() {
         val before = sent(plan(listOf(night())))
         val both = plan(listOf(night(), night(to + 300, to + 1500)))
