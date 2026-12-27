@@ -27,8 +27,15 @@ def nodes():
 def find(*texts, seconds=25):
     end = time.time() + seconds
     while time.time() < end:
+        there = nodes()
+        # The emulator's own launcher gets stuck at times. This app getting stuck is for the check to find.
+        if any("isn't responding" in t and "Ringpile" not in t for t, _ in there):
+            for box in [b for t, b in there if t.strip() == "Wait"]:
+                adb("shell", "input", "tap", str((box[0] + box[2]) // 2), str((box[1] + box[3]) // 2))
+            time.sleep(2)
+            continue
         for want in texts:
-            for text, box in nodes():
+            for text, box in there:
                 if text.strip() == want:
                     return want, box
         time.sleep(1)
