@@ -151,7 +151,9 @@ class HealthExportTest {
         assertTrue(read(OxygenSaturationRecord::class).size in 7 + 96..7 + 97)
         val warmth = read(SkinTemperatureRecord::class).single()
         assertTrue(warmth.deltas.size in 96..97)
-        assertEquals(0.4, warmth.deltas.map { it.delta.inCelsius }.average(), 0.03)
+        // The middle and not the mean: with an odd number of steps between two values the mean lies elsewhere.
+        val steps = warmth.deltas.map { it.delta.inCelsius }.sorted()
+        assertEquals(0.4, (steps[steps.size / 2] + steps[(steps.size - 1) / 2]) / 2, 0.011)
         assertEquals(34.1, warmth.baseline!!.inCelsius + warmth.deltas.map { it.delta.inCelsius }.average(), 0.03)
 
         // The same once more changes nothing, and everything can be taken back.
