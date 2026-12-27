@@ -92,7 +92,7 @@ class HealthExportTest {
             ),
         )
         val old = night(now - 86_400)
-        val nap = night(now - 600, hours = 1)
+        val nap = night(now - 4 * 3600, hours = 1)
 
         assertNull(HealthExport.export(context, summary(300.0, listOf(old, nap))))
         val sleeps = read(SleepSessionRecord::class)
@@ -119,6 +119,15 @@ class HealthExportTest {
         assertEquals(1, read(SleepSessionRecord::class).size)
         assertEquals(1, read(HeartRateVariabilityRmssdRecord::class).size)
 
+        // A night that may go on waits, and what is there of it is changed and not replaced.
+        val id = read(SleepSessionRecord::class).single().metadata.id
+        val longer = old.copy(startUnix = old.startUnix!! + 4000, endUnix = old.endUnix!! + 7200)
+        assertNull(HealthExport.export(context, summary(900.0, listOf(longer, night(now - 60, hours = 2)))))
+        val changed = read(SleepSessionRecord::class).single()
+        assertEquals(id, changed.metadata.id)
+        assertEquals(longer.startUnix!!.toLong() to longer.endUnix!!.toLong(), changed.startTime.epochSecond to changed.endTime.epochSecond)
+        assertTrue(HealthExport.state(context).holding)
+
         assertNull(HealthExport.removeAll(context))
         assertEquals(0, read(SleepSessionRecord::class).size + read(StepsRecord::class).size)
         assertTrue(!HealthExport.isEnabled(context))
@@ -126,7 +135,7 @@ class HealthExportTest {
 
     @Test
     fun readingsGoThereAsCurves() = runBlocking {
-        val end = now - 3600
+        val end = now - 4 * 3600
         val nights = (6 downTo 0).map { night(end - it * 86_400L).copy(skinTemp = if (it == 0) 35.4 else 35.0) }
         val from = nights.last().startUnix!!.toLong()
         fun every(step: Int, value: (Long) -> Double) = (from until end step step.toLong()).map { listOf(it.toDouble(), value(it)) }

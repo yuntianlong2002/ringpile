@@ -10,6 +10,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import kotlinx.coroutines.flow.Flow
+import java.time.LocalTime
 import java.util.concurrent.TimeUnit
 
 /**
@@ -55,6 +56,23 @@ object SyncScheduler {
             .build()
         WorkManager.getInstance(context)
             .enqueueUniqueWork(ONESHOT_NAME, if (instead) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
+    }
+
+    /**
+     * A sync once a sleep that ended at [endedAt] (unix) has been over for long enough to count as
+     * over: see HealthPlan.mayGoOn. Not at night, when the regular ones will do. Named by when it is
+     * due, so that asking twice makes one, and one that is running can ask for the next.
+     */
+    fun syncAfterSleep(context: Context, endedAt: Long, now: Long) {
+        val due = endedAt + 35 * 60
+        val hour = LocalTime.now().hour
+        if (due <= now || hour >= 20 || hour < 5) return
+        val request = OneTimeWorkRequestBuilder<RingSyncWorker>()
+            .setInputData(workDataOf(RingSyncWorker.KEY_SOURCE to RingSyncWorker.SOURCE_NEARBY))
+            .setInitialDelay(due - now, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context)
+            .enqueueUniqueWork("ring-sync-after-sleep-${due / 900}", ExistingWorkPolicy.KEEP, request)
     }
 
     /** All sync work items (periodic + one-shot), for the UI to derive busy/status from. */

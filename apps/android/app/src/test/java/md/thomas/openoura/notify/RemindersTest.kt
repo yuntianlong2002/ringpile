@@ -25,7 +25,7 @@ class RemindersTest {
     fun `last night is told once, in the morning, after it has ended`() {
         val nudge = Reminders.morning(summary, clock("07:10"), null)!!
         assertEquals("6 h 59 min asleep", nudge.title)
-        assertEquals("Sleep score 84 · HRV 52 ms · resting heart rate 52", nudge.text)
+        assertEquals("HRV 52 ms · resting heart rate 52", nudge.text)
         assertNull("told already", Reminders.morning(summary, clock("07:20"), nudge.mark))
         assertNull("may still be asleep", Reminders.morning(summary, clock("06:15"), null))
         assertNull("the day has begun", Reminders.morning(summary, clock("14:00"), null))

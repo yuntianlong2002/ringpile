@@ -145,6 +145,7 @@ fun HealthScreen(s: Summary?) {
                     if (state.on && working == null) {
                         state.problem?.takeIf { note == null }?.let { Said("The last time did not work: $it", strong = true) }
                         state.lastAtMs?.let { Said("Last written ${fmtAgo(System.currentTimeMillis() - it)}.") }
+                        if (state.holding) Said("Your last sleep is not there yet. It goes there after a sync, once you have been up for half an hour (three hours at night), so that no half night is written.")
                         val missing = HealthExport.kinds(context) - allowed
                         if (allowed.isNotEmpty()) Said("Allowed: ${saidKinds(allowed)}.")
                         if (missing.isNotEmpty()) {

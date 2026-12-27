@@ -369,21 +369,6 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier, corr
         )
         correct()
 
-        night.sleepScore?.score?.let { score ->
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "${score.roundToInt()}",
-                    fontFamily = Obs.mono, fontSize = 34.sp, fontWeight = FontWeight.Medium, color = colors.ink,
-                )
-                Text(
-                    "sleep score, from published sleep research. It is not Oura's.",
-                    Modifier.padding(bottom = 6.dp),
-                    fontFamily = Obs.prose, fontSize = 12.sp, color = colors.ink2,
-                )
-            }
-            HowLink(How.SLEEP_SCORE)
-        }
-
         if (smoothed != null) {
             Rule(if (night.estimated) "sleep stages · estimate" else "sleep stages")
             if (night.estimated) {

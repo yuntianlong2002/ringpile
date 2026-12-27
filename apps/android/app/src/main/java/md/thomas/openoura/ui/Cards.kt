@@ -79,11 +79,7 @@ fun TodayCard(
             val stages = night?.stages
             if (stages != null && stages.size > 1) {
                 StageChart(stages, height = 40.dp)
-                val score = night.sleepScore?.score?.let { "sleep score ${it.roundToInt()}" }
-                val estimate = if (night.estimated) "stages are an estimate" else null
-                listOfNotNull(score, estimate).takeIf { it.isNotEmpty() }?.let {
-                    Text(it.joinToString(" · "), fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
-                }
+                if (night.estimated) Text("stages are an estimate", fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
             } else if (night?.efficiency != null) {
                 ObsStat("efficiency", "${night.efficiency!!.roundToInt()}%")
             } else if (night == null) {

@@ -90,7 +90,6 @@ object Reminders {
     }
 
     private fun text(night: NightRow, s: Summary): String = listOfNotNull(
-        night.sleepScore?.score?.let { "Sleep score ${it.roundToInt()}" },
         night.hrvMs?.let { "HRV ${it.roundToInt()} ms" },
         night.rhr?.let { "resting heart rate ${it.roundToInt()}" },
         s.symptoms?.takeIf { it.available && it.decision > 0 }?.let { "some signs are outside your normal" },

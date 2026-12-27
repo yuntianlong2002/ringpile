@@ -183,6 +183,7 @@ The fork changes the Android app and the shared core, not the other two clients.
   Height and weight are not imported, unlike on iOS, so the app needs no permission to read. Besides what iOS writes there
   are blood oxygen, breathing rate and skin temperature, and HRV and oxygen as five-minute readings of the last 30 days
   besides the one number a night; workouts are not written.
+- **The sleep score** is not shown on Android in this fork; the core still works it out.
 - **A sleep need of one's own** (`sleep_need.json`, `{"hours": 7}`, beside the DB) goes before the worked-out one in
   `oura-summary` for sleep debt and readiness. Only Android has a control for it (`SleepDebtScreen`). iOS's recomputed
   sleep debt does not know it, and the web dashboard's cache does not notice the file changing.

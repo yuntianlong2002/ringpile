@@ -20,9 +20,9 @@ class HealthPlanTest {
     private fun plan(
         nights: List<NightRow> = listOf(night()), days: Map<String, DailyStat> = emptyMap(), pulses: List<Sample> = emptyList(),
         hrv: List<Sample> = emptyList(), temp: List<Sample> = emptyList(), spo2: List<Sample> = emptyList(), since: Long = now / 3600 * 3600 - 30 * 86_400,
-        clock: (Double) -> Double = pst, knownBody: Boolean = true,
+        clock: (Double) -> Double = pst, knownBody: Boolean = true, upTo: Long = now,
     ) = HealthPlan.of(
-        Summary(nights = nights, activityDaily = days), Signals(raw(pulses), raw(hrv), raw(temp), raw(spo2)), since, clock, now, knownBody,
+        Summary(nights = nights, activityDaily = days), Signals(raw(pulses), raw(hrv), raw(temp), raw(spo2)), since, clock, now, knownBody, upTo,
     )
 
     private fun raw(samples: List<Sample>) = samples.map { listOf(it.at, it.value) }
@@ -196,5 +196,58 @@ class HealthPlanTest {
         assertEquals(emptyMap<String, HealthSent>(), HealthPlan.gone(later, before))
         // The night itself was none: then it goes with it.
         assertEquals(1, HealthPlan.gone(plan(nights.take(1), temp = warm(nights)), before).values.count { it.kind == HealthKind.SKIN_TEMPERATURE })
+    }
+
+    @Test
+    fun `half a night waits until the night is over`() {
+        val two = now - 6 * 3600 // two in the morning
+        val half = night(two - 4 * 3600, two)
+        val sleeps = { n: NightRow, upTo: Long -> plan(listOf(n), upTo = upTo).size }
+        // Awake at two, read at once, after an hour, and just before five: not over yet.
+        for (upTo in listOf(two + 60, two + 3600, two + 10_000)) assertEquals(0, sleeps(half, upTo))
+        assertEquals(5, sleeps(half, two + 3 * 3600))
+        // In the morning half an hour will do, told by when the ring was read and not by the time it is.
+        assertEquals(0, sleeps(night(), to + 900))
+        assertEquals(5, sleeps(night(), to + 1800))
+        // What the wearer told is as they say.
+        assertEquals(5, sleeps(half.copy(added = true), two + 60))
+        // The nights before go there all the same.
+        assertEquals(5, plan(listOf(night(from - 86_400, to - 86_400), half), upTo = two + 60).size)
+    }
+
+    @Test
+    fun `a night that turned out longer or began later keeps its name`() {
+        // As it happened: 21:29 to 02:09 was sent, and then it was 22:38 to 08:36.
+        val first = plan(listOf(night(from - 5000, from + 11_000), night(from - 86_400, to - 86_400)))
+        val before = sent(first)
+        val after = HealthPlan.keepNames(plan(listOf(night(from, to), night(from - 86_400, to - 86_400))), before)
+        assertEquals(first.map { it.id }.toSet(), after.map { it.id }.toSet())
+        assertEquals(from to to, after.first { it.kind == HealthKind.SLEEP }.let { it.from to it.to })
+        assertEquals(emptyMap<String, HealthSent>(), HealthPlan.gone(after, before))
+        // And the next time it still does.
+        val again = HealthPlan.keepNames(plan(listOf(night(from, to), night(from - 86_400, to - 86_400))), sent(after))
+        assertEquals(emptyList<HealthEntry>(), HealthPlan.fresh(again, sent(after)))
+    }
+
+    @Test
+    fun `going back to sleep does not take away what is there`() {
+        val old = night(from - 86_400, to - 86_400)
+        val before = sent(plan(listOf(old, night(from, to - 7200))))
+        val onAgain = night(from + 600, to)
+        val meanwhile = plan(listOf(old, onAgain), upTo = to + 60)
+        assertEquals(5, meanwhile.size)
+        assertEquals(emptyMap<String, HealthSent>(), HealthPlan.gone(meanwhile, before, listOf(onAgain)))
+        assertEquals(before.keys, HealthPlan.keepNames(plan(listOf(old, onAgain)), before).map { it.id }.toSet())
+    }
+
+    @Test
+    fun `a sleep apart from it gets a name of its own`() {
+        val before = sent(plan(listOf(night())))
+        val both = plan(listOf(night(), night(to + 300, to + 1500)))
+        assertEquals(both, HealthPlan.keepNames(both, before))
+        // One that split in two: one of them stays the record, and the other is new.
+        val split = HealthPlan.keepNames(plan(listOf(night(from + 60, from + 9000), night(from + 12_000, to))), before)
+        assertEquals(2, split.filter { it.kind == HealthKind.SLEEP }.map { it.id }.toSet().size)
+        assertEquals(emptyMap<String, HealthSent>(), HealthPlan.gone(split, before))
     }
 }

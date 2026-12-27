@@ -70,16 +70,61 @@ object HealthPlan {
 
     /**
      * [readings] has every single one [since] a moment (unix) on a whole hour; what is older is not
-     * in there, so nothing can be said about it. [clock] gives the seconds the wearer's clock was off from UTC at a moment. Calories need a
+     * in there, so nothing can be said about it. [upTo] is how far the ring has been read: a night
+     * that may not be over by then is left out ([mayGoOn]). [clock] gives the seconds the wearer's clock was off from UTC at a moment. Calories need a
      * [knownBody]: with a guessed weight they are nobody's.
      */
-    fun of(s: Summary, readings: Signals, since: Long, clock: (Double) -> Double, now: Long, knownBody: Boolean): List<HealthEntry> =
-        s.nights.flatMap { night(it, clock, now) } +
-            warmth(s.nights, samples(readings.temp, 25.0..42.0, now), since, clock, now) +
+    fun of(
+        s: Summary, readings: Signals, since: Long, clock: (Double) -> Double, now: Long, knownBody: Boolean, upTo: Long = now,
+    ): List<HealthEntry> {
+        val nights = s.nights.filterNot { mayGoOn(it, clock, upTo) }
+        return nights.flatMap { night(it, clock, now) } +
+            warmth(nights, samples(readings.temp, 25.0..42.0, now), since, clock, now) +
             s.activityDaily.entries.sortedBy { it.key }.flatMap { (day, stat) -> day(day, stat, clock, now, knownBody) } +
             pulse(samples(readings.hr, 25.0..250.0, now), clock) +
             curve(HealthKind.HRV_CURVE, "hrvs", samples(readings.hrv, 1.0..200.0, now), clock) +
             curve(HealthKind.OXYGEN_CURVE, "spo2s", samples(readings.spo2, 50.0..100.0, now), clock)
+    }
+
+    /**
+     * Whether the sleeper may only have been awake for a while. A sync at two in the morning finds a
+     * night that ends at two, and other apps keep the half night they were given. So it has to have been
+     * over for half an hour when the ring was last read, and for three hours between 20 and 5 o'clock.
+     */
+    fun mayGoOn(night: NightRow, clock: (Double) -> Double, upTo: Long): Boolean {
+        val end = night.endUnix?.takeIf { it.isFinite() } ?: return false
+        if (night.added) return false
+        val hour = Math.floorMod(floor(upTo + clock(upTo.toDouble())).toLong(), DAY) / HOUR
+        return upTo - end < if (hour >= 20 || hour < 5) 3.0 * HOUR else HOUR / 2.0
+    }
+
+    /**
+     * The same night under the name it was sent by. Its beginning can still move when the ring tells
+     * more, and an app that reads Health Connect follows a record that changed better than one that
+     * went and another that came.
+     */
+    fun keepNames(plan: List<HealthEntry>, sent: Map<String, HealthSent>): List<HealthEntry> {
+        val ids = plan.mapTo(HashSet()) { it.id }
+        val free = sent.filter { (id, it) -> it.kind == HealthKind.SLEEP && id !in ids }.toMutableMap()
+        val names = HashMap<String, String>()
+        for (sleep in plan) {
+            if (sleep.kind != HealthKind.SLEEP || sleep.id in sent) continue
+            fun shared(id: String, it: HealthSent): Long {
+                val began = name(id).toLongOrNull() ?: return 0L
+                return minOf(it.to, sleep.to) - maxOf(began * 60, sleep.from)
+            }
+            val id = free.entries.maxByOrNull { shared(it.key, it.value) }?.takeIf { shared(it.key, it.value) > 0 }?.key ?: continue
+            names[name(sleep.id)] = name(id)
+            free -= id
+        }
+        return plan.map { e ->
+            val kept = names[name(e.id)]?.takeIf { e.kind in OF_A_NIGHT } ?: return@map e
+            e.copy(id = e.id.substringBeforeLast('.') + "." + kept)
+        }
+    }
+
+    /** What stands after the last dot: the minute a night began. */
+    private fun name(id: String) = id.substringAfterLast('.')
 
     /** Straight from the core, in its own units: [Signals.of] turns degrees into what the screen shows. */
     private fun samples(pairs: List<List<Double>>, within: ClosedFloatingPointRange<Double>, now: Long): List<Sample> =
@@ -221,15 +266,19 @@ object HealthPlan {
     /**
      * What was handed over and is no longer so: a sleep the wearer took back, or one that turned out
      * to have begun at another time. Only from the first night in [plan] on. What is older stays, or
-     * an app that lost its history would take it from Health Connect as well.
+     * an app that lost its history would take it from Health Connect as well. And what was sent of a
+     * night that is [held], since the sleeper went back to sleep, stays until the rest is there.
      */
-    fun gone(plan: List<HealthEntry>, sent: Map<String, HealthSent>): Map<String, HealthSent> {
+    fun gone(plan: List<HealthEntry>, sent: Map<String, HealthSent>, held: List<NightRow> = emptyList()): Map<String, HealthSent> {
         val since = plan.filter { it.kind == HealthKind.SLEEP }.minOfOrNull { it.from } ?: return emptyMap()
         val now = plan.mapTo(HashSet()) { it.id }
         // Its readings may be too old to be in the plan while the night still is: then it stays.
         fun nightStands(id: String) = id.replace(".warmth.", ".sleep.") in now
+        fun isHeld(id: String, it: HealthSent) = held.any { night ->
+            it.to > (night.startUnix ?: return@any false) && (name(id).toLongOrNull() ?: return@any false) * 60 < (night.endUnix ?: return@any false)
+        }
         return sent.filter { (id, it) ->
-            it.kind in OF_A_NIGHT && it.to > since && id !in now && !(it.kind == HealthKind.SKIN_TEMPERATURE && nightStands(id))
+            it.kind in OF_A_NIGHT && !isHeld(id, it) && it.to > since && id !in now && !(it.kind == HealthKind.SKIN_TEMPERATURE && nightStands(id))
         }
     }
 

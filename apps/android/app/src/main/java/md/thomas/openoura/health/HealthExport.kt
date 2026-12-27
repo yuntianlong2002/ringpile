@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import md.thomas.openoura.ble.SyncScheduler
 import md.thomas.openoura.core.Core
 import md.thomas.openoura.data.HealthEntry
 import md.thomas.openoura.data.HealthKind
@@ -68,6 +69,7 @@ object HealthExport {
     private const val SENT = "health_sent.txt"
     private const val LAST_AT = "health.export.at"
     private const val PROBLEM = "health.export.problem"
+    private const val HOLDING = "health.export.holding"
     private const val PROVIDER = "com.google.android.apps.healthdata"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -76,7 +78,8 @@ object HealthExport {
     /** Whether Health Connect can be used, or has to be installed or updated first. */
     enum class Status { READY, NEEDS_INSTALL, NOT_HERE }
 
-    data class State(val on: Boolean, val lastAtMs: Long?, val problem: String?)
+    /** [holding]: there is a night that may not be over, and it waits. */
+    data class State(val on: Boolean, val lastAtMs: Long?, val problem: String?, val holding: Boolean)
 
     private fun type(kind: HealthKind): KClass<out Record> = when (kind) {
         HealthKind.SLEEP -> SleepSessionRecord::class
@@ -115,6 +118,7 @@ object HealthExport {
             on = prefs.getBoolean(Prefs.HEALTH_EXPORT_ENABLED, false),
             lastAtMs = prefs.getLong(LAST_AT, 0L).takeIf { it > 0 },
             problem = prefs.getString(PROBLEM, null),
+            holding = prefs.getBoolean(HOLDING, false),
         )
     }
 
@@ -178,11 +182,19 @@ object HealthExport {
 
         // From a whole hour on, or the first hour would be replaced by the rest of itself.
         val since = (now - READINGS_S) / 3600 * 3600
-        val plan = HealthPlan.of(
-            summary, readings(since.toDouble(), now.toDouble()), since, ZoneLog.clock(context), now, ProfileStore.path(context).exists(),
+        val clock = ZoneLog.clock(context)
+        val prefs = Prefs.of(context)
+        val upTo = (prefs.getLong(Prefs.LAST_SUCCESSFUL_SYNC_AT, 0L) / 1000).takeIf { it in 1..now } ?: now
+        val plan = HealthPlan.keepNames(
+            HealthPlan.of(summary, readings(since.toDouble(), now.toDouble()), since, clock, now, ProfileStore.path(context).exists(), upTo),
+            sent,
         )
+        val held = summary.nights.filter { HealthPlan.mayGoOn(it, clock, upTo) }
+        prefs.edit().putBoolean(HOLDING, held.isNotEmpty()).apply()
+        // Only a look at the ring tells whether it is over; the next regular one may be hours away.
+        held.mapNotNull { it.endUnix }.maxOrNull()?.let { SyncScheduler.syncAfterSleep(context, endedAt = it.toLong(), now = now) }
 
-        val gone = HealthPlan.gone(plan, sent).filterValues { it.kind in may }
+        val gone = HealthPlan.gone(plan, sent, held).filterValues { it.kind in may }
         for ((kind, ids) in gone.entries.groupBy({ it.value.kind }, { it.key })) {
             client.deleteRecords(type(kind), recordIdsList = emptyList(), clientRecordIdsList = ids)
             sent -= ids.toSet()
