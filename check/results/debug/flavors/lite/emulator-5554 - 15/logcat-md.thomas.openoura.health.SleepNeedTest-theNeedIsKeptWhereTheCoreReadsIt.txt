@@ -1,0 +1,9 @@
+12-28 02:58:48.799  3841  3880 I TestRunner: started: theNeedIsKeptWhereTheCoreReadsIt(md.thomas.openoura.health.SleepNeedTest)
+12-28 02:58:48.799  1098  4109 D SliceBroadcastRelay: Registering Uri for broadcast relay: content://com.android.settings.slices/action/mobile_data
+12-28 02:58:48.805  1098  3264 W ElapsedTimeUtils: getElapsedTime: sSuwFinishedTimeStamp is null
+12-28 02:58:48.805  1098  4109 W ElapsedTimeUtils: getElapsedTime: sSuwFinishedTimeStamp is null
+12-28 02:58:48.805  1098  4109 D SliceBroadcastRelay: Registering Uri for broadcast relay: content://com.android.settings.slices/action/zen_mode_toggle
+12-28 02:58:48.806  1098  3273 D SlicesIndexer: Slices already indexed - returning.
+12-28 02:58:48.807  1098  1098 D SettingsSliceProvider: Starting background worker for: content://com.android.settings.slices/action/mobile_data
+12-28 02:58:48.807  1098  1098 D SliceBackgroundWorker: create instance: class com.android.settings.network.telephony.MobileDataSlice$MobileDataWorker
+12-28 02:58:48.811  3841  3880 I TestRunner: finished: theNeedIsKeptWhereTheCoreReadsIt(md.thomas.openoura.health.SleepNeedTest)

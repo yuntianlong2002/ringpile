@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuite name="md.thomas.openoura.health.FindRingTest" tests="8" failures="0" errors="0" skipped="0" time="56.331" timestamp="2026-12-28T02:59:00" hostname="localhost">
+  <properties>
+    <property name="device" value="emulator-5554 - 15" />
+    <property name="flavor" value="lite" />
+    <property name="project" value=":app" />
+  </properties>
+  <testcase name="itListensAndKeepsSyncsAwayMeanwhile" classname="md.thomas.openoura.health.FindRingTest" time="19.727" />
+  <testcase name="thePageShowsHowNearItIs" classname="md.thomas.openoura.health.FindRingTest" time="7.823" />
+  <testcase name="everyPermissionIsInTheManifest" classname="md.thomas.openoura.health.HealthExportTest" time="1.596" />
+  <testcase name="readingsGoThereAsCurves" classname="md.thomas.openoura.health.HealthExportTest" time="4.235" />
+  <testcase name="writesUpdatesAndTakesBack" classname="md.thomas.openoura.health.HealthExportTest" time="0.96" />
+  <testcase name="yearsOfNightsGoAtOnce" classname="md.thomas.openoura.health.HealthExportTest" time="10.63" />
+  <testcase name="theNeedIsKeptWhereTheCoreReadsIt" classname="md.thomas.openoura.health.SleepNeedTest" time="0.022" />
+  <testcase name="thePageShowsTheNeed" classname="md.thomas.openoura.health.SleepNeedTest" time="8.216" />
+</testsuite>

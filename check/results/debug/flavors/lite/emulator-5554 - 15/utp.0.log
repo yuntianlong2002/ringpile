@@ -1,0 +1,47 @@
+INFO: Constructing runner from config.
+INFO: Configuring Android Instrumentation driver: android_instrumentation_runtime {
+  instrumentation_info {
+    app_package: "io.github.yuntianlong2002.ringpile"
+    test_package: "io.github.yuntianlong2002.ringpile.test"
+    test_runner_class: "androidx.test.runner.AndroidJUnitRunner"
+  }
+  instrumentation_args {
+    args_map {
+      key: "additionalTestOutputDir"
+      value: "/sdcard/Android/media/io.github.yuntianlong2002.ringpile/additional_test_output"
+    }
+  }
+}
+am_instrument_timeout: 31536000
+
+INFO: Configuring AndroidTestApkInstallerPlugin: apks_to_install {
+  apk_paths: "/home/runner/work/ringpile/ringpile/apps/android/app/build/outputs/apk/lite/debug/app-lite-debug.apk"
+  install_options {
+  }
+  uninstall_after_test: true
+}
+apks_to_install {
+  apk_paths: "/home/runner/work/ringpile/ringpile/apps/android/app/build/outputs/apk/androidTest/lite/debug/app-lite-debug-androidTest.apk"
+  install_options {
+  }
+  uninstall_after_test: true
+}
+instrumentation_target_package_id: "io.github.yuntianlong2002.ringpile"
+
+INFO: No installables found in test fixture. Nothing to install.
+INFO: Installing [/home/runner/work/ringpile/ringpile/apps/android/app/build/outputs/apk/lite/debug/app-lite-debug.apk] on device emulator-5554.
+INFO: Installing [/home/runner/work/ringpile/ringpile/apps/android/app/build/outputs/apk/androidTest/lite/debug/app-lite-debug-androidTest.apk] on device emulator-5554.
+INFO: Start logcat streaming.
+INFO: Running Android Instrumentation driver.
+INFO: Copying files from device to host: /sdcard/Android/media/io.github.yuntianlong2002.ringpile/additional_test_output to /home/runner/work/ringpile/ringpile/apps/android/app/build/outputs/connected_android_test_additional_output/liteDebugAndroidTest/connected/emulator-5554 - 15
+INFO: Stop logcat streaming.
+INFO: Uninstalling io.github.yuntianlong2002.ringpile for device emulator-5554.
+INFO: Uninstalling io.github.yuntianlong2002.ringpile.test for device emulator-5554.
+INFO: Execute md.thomas.openoura.health.FindRingTest.itListensAndKeepsSyncsAwayMeanwhile: PASSED
+INFO: Execute md.thomas.openoura.health.FindRingTest.thePageShowsHowNearItIs: PASSED
+INFO: Execute md.thomas.openoura.health.HealthExportTest.everyPermissionIsInTheManifest: PASSED
+INFO: Execute md.thomas.openoura.health.HealthExportTest.readingsGoThereAsCurves: PASSED
+INFO: Execute md.thomas.openoura.health.HealthExportTest.writesUpdatesAndTakesBack: PASSED
+INFO: Execute md.thomas.openoura.health.HealthExportTest.yearsOfNightsGoAtOnce: PASSED
+INFO: Execute md.thomas.openoura.health.SleepNeedTest.theNeedIsKeptWhereTheCoreReadsIt: PASSED
+INFO: Execute md.thomas.openoura.health.SleepNeedTest.thePageShowsTheNeed: PASSED
