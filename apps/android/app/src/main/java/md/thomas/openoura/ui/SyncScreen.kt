@@ -82,7 +82,7 @@ import md.thomas.openoura.store.isValidRingKey
  * is doing in plain words, with everything technical folded away under one line.
  */
 @Composable
-fun SyncScreen(ring: RingSync, s: Summary?, onOpenSettings: () -> Unit, onOpenBattery: () -> Unit) {
+fun SyncScreen(ring: RingSync, s: Summary?, onOpenSettings: () -> Unit, onOpenBattery: () -> Unit, onFind: () -> Unit) {
     val context = LocalContext.current
     var key by remember { mutableStateOf(RingKeyStore.load(context) ?: "") }
     var permissionNote by remember { mutableStateOf<String?>(null) }
@@ -139,6 +139,7 @@ fun SyncScreen(ring: RingSync, s: Summary?, onOpenSettings: () -> Unit, onOpenBa
             if (paired) {
                 Status(ring, s, sync)
                 permissionNote?.let { Said(it, strong = true) }
+                ActionRow("Find my ring", go = true, onClick = onFind)
                 CameIn(ring, s)
                 s?.battery?.let { battery ->
                     Rule("battery")

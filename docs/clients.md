@@ -183,6 +183,7 @@ The fork changes the Android app and the shared core, not the other two clients.
   Height and weight are not imported, unlike on iOS, so the app needs no permission to read. Besides what iOS writes there
   are blood oxygen, breathing rate and skin temperature, and HRV and oxygen as five-minute readings of the last 30 days
   besides the one number a night; workouts are not written.
+- **Find my ring** (Android only: `ble/RingFinder.kt`, `data/Nearness.kt`, `ui/FindScreen.kt`): how strongly a mislaid ring is heard.
 - **The sleep score** is not shown on Android in this fork; the core still works it out.
 - **What of a night goes to Health Connect** (Android only, `data/HealthPlan.kt`): one that has been over for half an hour, or three hours at night; under the name it was first sent by; and one record where two sleeps overlap. The core (all clients) makes one night of sleeps that overlap, by however much. It also ends a night the ring did not stage itself where the movement begins that lasts to its end (`got_up`), as the ring goes on calling it sleep while somebody sits still in the morning.
 - **A sleep need of one's own** (`sleep_need.json`, `{"hours": 7}`, beside the DB) goes before the worked-out one in

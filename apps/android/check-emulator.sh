@@ -5,7 +5,7 @@ cd "$(dirname "$0")" && mkdir -p check && bad=0
 adb shell settings put global hide_error_dialogs 1
 ./gradlew --no-daemon -Pemulator :app:connectedLiteDebugAndroidTest > check/tests.txt 2>&1 || bad=1
 tail -40 check/tests.txt
-adb pull /data/local/tmp/sleep-need.png check/sleep-need.png
+for p in sleep-need find find-page; do adb pull /data/local/tmp/$p.png check/$p.png; done
 # What Android itself has stored, whatever it lets an app read back.
 stored() {
   # A copy: Android has the real one open, and does not take it well when somebody else opens it too.

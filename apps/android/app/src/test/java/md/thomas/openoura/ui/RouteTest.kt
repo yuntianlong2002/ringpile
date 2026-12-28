@@ -10,7 +10,7 @@ class RouteTest {
     fun `every place reads back as itself`() {
         val all = listOf(
             Route.Home, Route.DayReport("2026-12-23", true), Route.DayReport("2026-12-23", false), Route.AllDays,
-            Route.Sync, Route.Battery, Route.Breathe, Route.Profile, Route.SleepDebt, Route.Settings, Route.Health,
+            Route.Sync, Route.Battery, Route.Find, Route.Breathe, Route.Profile, Route.SleepDebt, Route.Settings, Route.Health,
         ) + VitalKind.entries.flatMap { listOf(Route.Vital(it), Route.Vital(it, day = true)) } +
             How.entries.map { Route.Explain(it) } + Route.Explain(null)
         for (route in all) assertEquals(route, Route.parse(route.format()))

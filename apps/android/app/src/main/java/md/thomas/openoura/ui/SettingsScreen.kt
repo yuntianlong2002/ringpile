@@ -60,7 +60,7 @@ private val EXAMPLE_NIGHT = listOf(2 to 4, 2 to 2, 9 to 1, 4 to 2, 4 to 3, 1 to 
 
 /** What can be set, with how it stands now on every line; the long parts fold out. */
 @Composable
-fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfile: () -> Unit, onOpenHealth: () -> Unit, onOpenRing: () -> Unit, onRestored: () -> Unit, onOpenHow: () -> Unit) {
+fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfile: () -> Unit, onOpenHealth: () -> Unit, onOpenRing: () -> Unit, onFind: () -> Unit, onRestored: () -> Unit, onOpenHow: () -> Unit) {
     val context = LocalContext.current
     val backedUp = rememberSaveable { Backup.state(context).on }
     Sheet("Settings") {
@@ -94,6 +94,7 @@ fun SettingsScreen(ring: RingSync, featureLast: Map<String, Double>, onOpenProfi
 
             Rule("the ring")
             ActionRow("Your ring: sync, key, pairing", go = true, onClick = onOpenRing)
+            ActionRow("Find my ring", go = true, onClick = onFind)
             CompanionPart()
 
             Rule("about")

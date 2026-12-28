@@ -54,6 +54,7 @@ sealed interface Route {
     data object AllDays : Route
     data object Sync : Route
     data object Battery : Route
+    data object Find : Route
     data object Breathe : Route
     data object Profile : Route
     data object SleepDebt : Route
@@ -70,6 +71,7 @@ sealed interface Route {
         AllDays -> "days"
         Sync -> "sync"
         Battery -> "battery"
+        Find -> "find"
         Breathe -> "breathe"
         Profile -> "profile"
         SleepDebt -> "debt"
@@ -89,6 +91,7 @@ sealed interface Route {
                 "days" -> AllDays
                 "sync" -> Sync
                 "battery" -> Battery
+                "find" -> Find
                 "breathe" -> Breathe
                 "profile" -> Profile
                 "debt" -> SleepDebt
@@ -267,11 +270,14 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
 
         Route.Breathe -> BreathScreen(ring)
 
+        Route.Find -> FindScreen(ring)
+
         Route.Sync -> SyncScreen(
             ring = ring,
             s = s,
             onOpenSettings = { go(Route.Settings) },
             onOpenBattery = { go(Route.Battery) },
+            onFind = { go(Route.Find) },
         )
 
         is Route.Explain -> HowScreen(r.how, onOpen = { go(Route.Explain(it)) }, onOpenAll = { go(Route.Explain(null)) })
@@ -280,6 +286,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, asked: Route? = null, onAsked: 
             ring = ring,
             featureLast = s?.featureLast.orEmpty(),
             onOpenRing = { go(Route.Sync) },
+            onFind = { go(Route.Find) },
             onOpenProfile = { go(Route.Profile) },
             onOpenHealth = { go(Route.Health) },
             onRestored = {
